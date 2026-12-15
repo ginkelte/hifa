@@ -25,3 +25,5 @@ REPORT | P4-fix | roles/spec-author.md | specs/040-application-services.md | ok 
 DISPATCH | P5 | roles/verifier.md | run/2026-12-15-hifa-17/verify.md | running | oraculo propio, sin reusar las seis mutaciones del implementador
 REPORT | P5 | roles/verifier.md | run/2026-12-15-hifa-17/verify.md | ok | 16/19 verified, 0 BLOCKER, 0 MAJOR, 4 MINOR; oraculo propio de 11 mutantes con 6 supervivientes (verdes todos del nivel MINOR: entradas y lecturas no cubiertas por el escenario) | sid=20261215_022456_0f600b
 GATE | P5 | G7 | roles/verifier.md | verify.md | ok | PASS por K-13: solo MINOR. Los cuatro quedan registrados en el issue como trabajo siguiente, no barridos
+GATE | P7 | G8 | orchestrator | pull request ginkelte/hifa#52 | ok | PR abierto, 6 commits, 9 archivos, +816/-44; mergea el dueño
+DISPATCH | P8 | roles/retrospector.md | run/2026-12-15-hifa-17/retro.md | running | primera fase de retrospectiva real del corpus
