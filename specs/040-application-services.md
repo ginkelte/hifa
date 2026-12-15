@@ -3110,9 +3110,11 @@ identifiers — so a fix that reached `1` by dropping a read, or one that reache
 `pytest tests/e2e/web/test_team_resolution.py -q`, and it runs with the rest under `pytest`. Before
 the change the three composed entries answer **4**, so this scenario is red on the build this
 revision was written against: it pins the rule and not the implementation. Its tag is
-`@deferred(HIFA-17)` until that file exists — the corpus refuses a `@test` pointer into thin air and
-fails `scripts/spec_claims_check.py` on one — and the commit that lands the test replaces the
-deferral with the pointer, which is the only change the accounting needs.
+`@test(tests/e2e/web/test_team_resolution.py::test_one_entry_resolves_the_team_once)`, so it runs
+with the suite. It was `@deferred(HIFA-17)` while that file did not exist — the corpus refuses a
+`@test` pointer into thin air and `scripts/spec_claims_check.py` fails on one — and the deferral
+closed when the test landed: the pointer and the test arrived together, and HIFA-17 is no longer
+counted as debt.
 
 **Two scenarios of this section are the target, not the current build.** `create_label`'s ambiguous
 `parent` and `restore_label`'s refusal of a **live** case variant are the two requirements this delta
