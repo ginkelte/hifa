@@ -4,7 +4,7 @@ title: Application services
 component: application
 status: review
 version: 15
-spec_revision: 43
+spec_revision: 44
 depends_on: [SPEC-020, SPEC-030]
 implements:
   - src/hifa/app/**
@@ -1855,21 +1855,35 @@ it lives in `domain`; if it needs to read, it lives in `app` and uses the domain
   `resolve_filters`, `list_issues`, `list_board` and `board_counts`, the set an entry of the
   dashboard composes after that first call (§2.2). A read that receives `resolved` uses
   `resolved.id` and issues no `team_by_ref`; the guard is the pure comparison
-  `resolved.id == team or resolved.key == team.upper()`, and a `resolved` that names another team is
-  ignored rather than trusted.
+  `resolved.id == team or identifier.normalize_key(resolved.key) ==
+  identifier.normalize_key(team)` — the `strip()` and the fold SPEC-020 §2.3 defines, the same pair
+  `team_by_ref` applies to the reference it resolves, so a reference with surrounding spaces and a
+  stored key in another case still match — and a `resolved` that names another team is ignored
+  rather than trusted: the read resolves `team` again and answers the slow, correct page of the
+  team it was asked for, never the fast page of the wrong one.
+  - **The entries this binds.** `GET /{team}/board`, `GET /{team}/list`, the
+    `GET /_/issues?view=list&team={team}` fragment that SPEC-070 R26's poller reloads on every
+    refresh — the three compositions SPEC-070 §2.1.4 and §5.1 publish (D-082) — `GET
+    /{team}/issue/{identifier}`, and `hifa issue list --team {team}`, whose one read carries its own
+    resolution. The page entry pays four of these calls, `require_team` included; the fragment shares
+    `list_page`'s pipeline and pays the same four.
   - **Why the entry and not the read below it.** `Database` (SPEC-030 §2.1) holds no pool and no
     connection: it is the app's object, not the request's, and every concurrent request shares it. A
     memo of the last team on it would answer a later request with an earlier one's team — the exact
     failure a request-scoped object exists to prevent — so there is nowhere under the entry to
     remember a resolution, and the only correct home for a fact that lives as long as one entry is
     the stack of the function that serves it.
-  - **Measured, not assumed.** Against a copy of a 140-issue database, `GET /HIFA/board` and
-    `GET /HIFA/list` call `reads.team_by_ref` **four** times each — `require_team`,
-    `resolve_filters`, the listing read and `board_counts`, each opening its own `ro_connection` —
-    while `GET /HIFA/issue/HIFA-1` calls it **once** and `hifa issue list --team HIFA` **once**. The
-    defect is the composition of the two pages, not the reads: every read resolves a reference it
-    cannot know is already resolved. After the change both pages answer **1** and the other two do
-    not move. REQ-F040-39 and the §7 scenario are the executable form of this rule.
+  - **Measured, not assumed.** `scripts/count_team_by_ref.py` — the probe of §9, run as
+    `` env -u PYTHONPATH ~/hifa-audit/.venv/bin/python scripts/count_team_by_ref.py `` over a
+    140-issue database seeded by the CLI — wraps `reads.team_by_ref` in a counter and prints one
+    line per entry: `GET /HIFA/board`, `GET /HIFA/board?assignee=mo`, `GET /HIFA/list` and
+    `GET /_/issues?view=list&team=HIFA` call it **four** times each — `require_team`,
+    `resolve_filters`, the listing or board read and `board_counts`, each opening its own
+    `ro_connection` — while `GET /HIFA/issue/HIFA-1` calls it **once** and `hifa issue list --team
+    HIFA` **once**. The defect is the composition of the two pages and the fragment, not the reads:
+    every read resolves a reference it cannot know is already resolved. After the change all three
+    answer **1** and the other two do not move. REQ-F040-39 and the §7 scenario are the executable
+    form of this rule.
   - **What it does not buy.** Not fewer connections: each read keeps its own `ro_connection`, and
     collapsing them would need a request-scoped connection object, which is the cache A8 forbids and
     is not what this parameter is. Not a re-validation: the reads do not check that the team still
@@ -1919,7 +1933,7 @@ it lives in `domain`; if it needs to read, it lives in `app` and uses the domain
 | **REQ-F040-36** | `comment_on_issue` refuses a trashed issue with `Validation(rule='ISSUE_TRASHED')` and an archived one with `InvalidTransition(rule='ISSUE_ARCHIVED')`, both before a parent is read, and writes no row either way | 2 scenarios, one per layer |
 | **REQ-F040-37** | `add_label` returns `AddLabelResult(issue, replaced)`; a label of a `singleSelect` group replaces every sibling the issue carries, in the same transaction and before the insert, and the removal is recorded as its own `('label', <replaced name>, NULL)` row before the attach row; a `multiSelect` group and a label outside any group replace nothing | 3 scenarios: one replacement, one group that must not replace, one no-op |
 | **REQ-F040-38** | `update_label` changes `name`, `color` and `description` only and judges the new name's uniqueness at the label's own level — case-insensitively, over every row of that level except its own, retired rows included; `create_label` refuses a **second spelling** of a name its level already carries (`Conflict(rule='UNIQUE_LABEL_NAME', field='name')`) and so does a rename onto one, while a rename that changes only the row's own case is allowed and a case variant at another level is a second label; `retire_label` refuses a label with any `issue_label` row (`Conflict(rule='LABEL_IN_USE')`) and an already retired one (`Conflict(rule='LABEL_RETIRED')`); `restore_label` clears `retired_at` and refuses a label that is not retired (`Conflict(rule='LABEL_NOT_RETIRED')`), and refuses to put a row back beside a **live case variant** at its level (`Conflict(rule='UNIQUE_LABEL_NAME', field='name')`) because that would recreate the pair the name rule forbids; a name that fits **more than one row of one scope step** is `Validation(rule='LABEL_AMBIGUOUS', field='ref')` on **every** reference that resolves a label by name — the four catalogue-scoped ones (`update_label`, `retire_label`, `restore_label`, `label_detail`), `add_label`, `remove_label`, `create_issue` (`issue create -l`) and `create_label`'s parent — with the spellings in `message` and in the exception's `exc.details` (`labels`) when the rows share a level and the team keys (`teams`) when they do not, while the wire `details` stays `null`; and a **ULID** never reaching that rule; those four resolve a **name** with `LabelRepo.list(..., include_retired=True)`, retired rows included, so `restore_label`, a repeated `retire_label` and the rename of a retired label are reachable by name instead of answering `NotFound` | 10 scenarios: the rename, `LABEL_IN_USE`, `LABEL_RETIRED`, the undo with `LABEL_NOT_RETIRED`, `LABEL_AMBIGUOUS` across two teams, the rename of a retired row resolved by name, two spellings of one name inside one team refused by three verbs, the case-variant refusal of create and rename, a case variant at another level read as a second label, and the restore that refuses to bring one back |
-| **REQ-F040-39** | **A team is resolved once per entry** (R23): `list_issues`, `list_board`, `board_counts` and `resolve_filters` take a keyword-only, defaulted `resolved: Team \| None`, and a read that receives a value naming the same team (`resolved.id == team` or `resolved.key == team.upper()`) issues no `team_by_ref` at all — no statement, no `NotFound(team)` — while a value naming another team, and the default `None`, fall back to resolving `team` as before; so a dashboard entry that resolves through `require_team` answers its `404` and renders its page with **one** resolution whatever the number of reads it composes | 2 entries measured, `GET /{team}/board` and `GET /{team}/list`, four calls each before the change and one after |
+| **REQ-F040-39** | **A team is resolved once per entry** (R23): `list_issues`, `list_board`, `board_counts` and `resolve_filters` take a keyword-only, defaulted `resolved: Team \| None`, and a read that receives a value naming the same team (`resolved.id == team` or `identifier.normalize_key(resolved.key) == identifier.normalize_key(team)`) issues no `team_by_ref` at all — no statement, no `NotFound(team)` — while a value naming another team, and the default `None`, fall back to resolving `team` as before and answer the team that was asked for, slower and correct; so a dashboard entry that resolves through `require_team` answers its `404` and renders its page with **one** resolution whatever the number of reads it composes | 3 entries measured, `GET /{team}/board`, `GET /{team}/list` and the `GET /_/issues?view=list` fragment, four calls each before the change and one after; `scripts/count_team_by_ref.py` prints the numbers and the §7 scenario asserts them |
 
 ### 4.3 Non-functional requirements (REQ-N)
 
@@ -3041,23 +3055,41 @@ Feature: Application use cases
   @REQ-F040-39
   @deferred(HIFA-17)
   Scenario: an entry resolves the team once, however many reads it composes
-    Given the HIFA team and 140 issues in it
+    Given the HIFA and ENG teams and 140 issues in HIFA, HIFA-7 assigned to the member "mo"
     And the dashboard built by create_app over that database
     And hifa.adapters.sqlite.reads.team_by_ref wrapped in a counter
     When the client answers GET /HIFA/board
     Then the counter is 1
-    And the page still renders one column per non-archived state of HIFA
+    And the page renders one column per non-archived state of HIFA
+    And the counters read open 140, urgent 0 and total 140
     When the client answers GET /HIFA/board?assignee=mo
     Then the counter is 1
+    And the board carries one card, HIFA-7, and no other
     When the client answers GET /HIFA/list
     Then the counter is 1
-    And the page still lists the same rows as before the change
+    And the page lists the 50 identifiers HIFA-1 to HIFA-50, in that order
     When the client answers GET /HIFA/issue/HIFA-1
+    Then the counter is 1
+    When the client answers GET /_/issues?view=list&team=HIFA with HX-Request: true
     Then the counter is 1
     When the client answers GET /NOPE/board
     Then the answer is 404
     And the counter is 1
+    When list_board is called for ENG with the HIFA Team as `resolved`
+    Then the counter is 1
+    And the board carries ENG's columns and no issue of HIFA
 ```
+
+**Every `Then the counter is 1` counts the calls its own `When` paid.** The counter is reset at
+each `When`, so the scenario asserts seven entries of one resolution each and never a total; read
+accumulatively the steps would be 1, 2, 3, 4, 5, 6, 7. The convention is what makes the failure R23
+names detectable: a module-level memo of the last team — the shape A8 forbids and the first bullet
+of R23 rejects — would answer the first `When` from the database and the next six from the memo, so
+those steps would read **0** and fail. The last `When` is the misuse branch of REQ-F040-39 and it is
+a call of the read, not of a route: no route of this layer can pass another team's `resolved`, which
+is exactly why the guard needs its own step. It asserts both halves of the fallback — one
+`team_by_ref`, so the read went to the database, and ENG's own columns with no HIFA issue — because a
+read that trusted the value it was handed would answer **zero** calls with HIFA's board.
 
 **The scenario of REQ-F040-39 is a measurement at the edge and the only one of this section that
 counts calls, so it names its own test.** R23 is asserted by
@@ -3067,14 +3099,17 @@ counts calls, so it names its own test.** R23 is asserted by
 default_team="HIFA"))` — and asserts `len(calls) == 1` after each entry, over a database seeded by
 the CLI. The assertion is the number and not a range, on the unfiltered board, on the filtered one
 (`resolve_filters` is the second of the four reads and the one a filter would otherwise re-resolve),
-on the list and on a `404`; the two pages keep their rendered columns and rows in the same test, so
-a fix that reached `1` by dropping a read fails on the content that follows. Run it alone with
+on the list, on the detail page, on the `HX-Request` fragment that SPEC-070 R26's poller reloads and
+on a `404`; and every one of them keeps its content in the same test — the board's columns and its
+`open`/`urgent`/`total` counters, the single card of the filtered board, the listing's first 50
+identifiers — so a fix that reached `1` by dropping a read, or one that reached it by handing
+`resolve_filters` an empty dict, fails on the content that follows. Run it alone with
 `pytest tests/e2e/web/test_team_resolution.py -q`, and it runs with the rest under `pytest`. Before
-the change the two entries answer **4**, so this scenario is red on the build this revision was
-written against: it pins the rule and not the implementation. Its tag is `@deferred(HIFA-17)` until
-that file exists — the corpus refuses a `@test` pointer into thin air and fails
-`scripts/spec_claims_check.py` on one — and the commit that lands the test replaces the deferral
-with the pointer, which is the only change the accounting needs.
+the change the three composed entries answer **4**, so this scenario is red on the build this
+revision was written against: it pins the rule and not the implementation. Its tag is
+`@deferred(HIFA-17)` until that file exists — the corpus refuses a `@test` pointer into thin air and
+fails `scripts/spec_claims_check.py` on one — and the commit that lands the test replaces the
+deferral with the pointer, which is the only change the accounting needs.
 
 **Two scenarios of this section are the target, not the current build.** `create_label`'s ambiguous
 `parent` and `restore_label`'s refusal of a **live** case variant are the two requirements this delta
@@ -3165,6 +3200,32 @@ contract it must meet.
   `--undo` without a use case was a verb promising a function that did not exist (D-031's lesson). Both
   halves are D-061.
 
+- **A team resolution per entry, measured by a versioned probe**: R23 and REQ-F040-39 are measured by
+  `scripts/count_team_by_ref.py`, which seeds a throwaway database with the real CLI (the teams HIFA
+  and ENG and 140 issues), wraps `hifa.adapters.sqlite.reads.team_by_ref` in a counter and drives the
+  real factory through `TestClient`, one line per entry. Run on 2026-12-15 against the build of
+  `5238e5c` — the tree this revision was written over, where the four reads do not take `resolved`
+  yet:
+
+  ```
+  $ env -u PYTHONPATH ~/hifa-audit/.venv/bin/python scripts/count_team_by_ref.py --issues 140
+  database: 140 issues seeded by the CLI, teams HIFA and ENG
+  GET /HIFA/board                    status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
+  GET /HIFA/board?assignee=mo        status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
+  GET /HIFA/list                     status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
+  GET /HIFA/issue/HIFA-1             status=200  team_by_ref=1    ['HIFA']
+  GET /_/issues?view=list&team=HIFA  status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
+  GET /NOPE/board                    status=404  team_by_ref=1    ['NOPE']
+  hifa issue list --team HIFA        status=0    team_by_ref=1    ['01M9W0M3B8GPTQV9FR8V5P7MN6']
+  list_board(ENG, resolved=HIFA)     status=n/a  team_by_ref=n/a  []
+  ```
+
+  The last line is the misuse branch of the scenario: it answers `n/a` on that build because
+  `list_board` has no `resolved` parameter yet, which is what makes the step assert the new
+  signature and not the old behaviour. The probe is an instrument and not a gate — it exits 0 and a
+  reader compares the numbers — so a later build that prints 1 for the first three entries and for
+  the fragment is the acceptance the scenario formalises.
+
 ## 10. Out of scope
 
 - Parsing of flags, JSON or forms: each edge builds the command (SPEC-050/060/070).
@@ -3182,6 +3243,37 @@ contract it must meet.
 
 ## Notes
 
+- spec_revision 44 (2026-12-15): **the spec review of revision 43 is closed, and the one finding this
+  spec could not fix alone is settled with SPEC-070 (D-082).** `version` stays 15: no signature, enum,
+  error or dataclass moves; what changes is the text of R23, of REQ-F040-39 and of §7, plus the probe
+  §9 names. (1) **The conflict between the specs is recorded and the loser was adjusted in this same
+  change.** R23 obliges an edge this spec does not govern — `implements: src/hifa/app/**` — so the
+  border lives in SPEC-070 §2.1.4 and §5.1, which published `list_board`/`list_issues` **without**
+  `resolved`; regenerating `web/` from that spec reproduced the four resolutions and left
+  REQ-F040-39 unreachable. D-082 records the split — this spec owns the read contract and the rule,
+  SPEC-070 owns the composition that passes the value — and SPEC-070's rows and flow now name the
+  `Team` that travels, with `spec_revision` 46 → 47. Both specs point at D-082.
+  (2) **The guard is the resolver's own comparison.** It was written `resolved.key == team.upper()`,
+  which folds and strips one side only; `team_by_ref` strips the reference and folds both sides in
+  the parameter (`src/hifa/adapters/sqlite/reads.py`), so a reference with surrounding spaces or a
+  key stored in another case declined a legitimate match and fell back to a silent second
+  resolution. R23, REQ-F040-39 and the note of revision 43 now read `resolved.id == team` or
+  `identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` (SPEC-020 §2.3).
+  (3) **The scenario gained the fragment, the content and the misuse branch.** The fragment
+  `GET /_/issues?view=list&team=HIFA` is an entry — the URL SPEC-070 R26's poller reloads on every
+  refresh — and it paid four resolutions; it is a step now and R23 names it among the entries. The
+  content assertions cover `board_counts` (the header counters) and `resolve_filters` (the single
+  card of the filtered board) as well as the columns and the rows, because a `resolved` that
+  short-circuited the filter read kept the counter at one and served the unfiltered board. The last
+  step hands `list_board` another team's `resolved` and asserts the slow correct page, which is the
+  half of REQ-F040-39 that had no observable. Each `Then the counter is 1` counts what its own `When`
+  paid, and the prose beside the scenario says so, because the convention decides whether a
+  module-level memo passes or fails.
+  (4) **The numbers name their instrument.** `scripts/count_team_by_ref.py` seeds two teams and 140
+  issues with the CLI, wraps `reads.team_by_ref` in a counter and prints one line per entry; its
+  output is the table §9 carries (4, 4, 4, 1, 4, 1, 1), and the scenario's concrete expectations —
+  140 open, `HIFA-7` the only card of `?assignee=mo`, the listing's first 50 identifiers — are the
+  seed it describes.
 - spec_revision 43 (2026-12-15): **the team of an entry is resolved once (HIFA-17).** `version`
   14 → 15: four signatures of §2.2 gain a keyword-only, defaulted `resolved: Team | None`, and a
   keyword of a published signature is public contract, so the version moves even though no caller
@@ -3197,10 +3289,11 @@ contract it must meet.
   reads an entry composes after `require_team` accept the team the entry already holds; the entry
   passes it and nothing else changes. The parameter is optional, so the CLI, the API, the fragments
   and every existing call keep the old behaviour and the old contract — which is what makes this a
-  `version` bump and not a break. Its guard is pure (`resolved.id == team or resolved.key ==
-  team.upper()`), so a value naming another team is ignored instead of trusted, and misuse degrades
-  to the slow correct page. R23 states the rule, REQ-F040-39 the requirement and §7 the scenario
-  that counts.
+  `version` bump and not a break. Its guard is pure (`resolved.id == team or
+  identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` — `team.upper()` at
+  revision 43, corrected at 44 below), so a value naming another team is ignored instead of trusted,
+  and misuse degrades to the slow correct page. R23 states the rule, REQ-F040-39 the requirement and
+  §7 the scenario that counts.
   (3) **The alternatives were evaluated and are named here, because the rejected ones are the ones
   a later revision will reach for again.** A memo of the last team on `Database` is wrong and not
   merely inelegant: `Database` (SPEC-030 §2.1) holds no pool and no connection, it is built by
@@ -3217,7 +3310,9 @@ contract it must meet.
   error, and that the once-per-entry fact lives exactly as long as the frame that owns it.
   (4) **Boundaries of this revision.** It declares the parameter and the rule; SPEC-070 owns the
   composition of `board_page` and `list_page`, and the count is measured at that edge, which is why
-  the scenario of §7 is a web test and REQ-F040-39 names the entries and not a function. It does
+  the scenario of §7 is a web test and REQ-F040-39 names the entries and not a function. Revision 44
+  closed that border: SPEC-070 §2.1.4 and §5.1 now name the `resolved` their routes pass (D-082), so
+  the two specs state one rule and a `web/` regenerated from them pays one resolution. It does
   not remove the per-call connection, it does not add a request context and it does not touch
   `agenda`, `list_blocked`, `list_labels`, `list_projects`, `list_cycles`, `list_states` or
   `issue_detail`, which no entry calls twice. `specs/acceptance/` carries no `040-…feature` file
