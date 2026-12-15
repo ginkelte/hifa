@@ -336,14 +336,20 @@ from SPEC-040 §2.2, with that spec's signature and without its own adapters. Th
 A signature change in SPEC-040 propagates here with a `spec_revision` bump; a new function is never
 added in `web/` just to make the route "fit".
 
-**The team of an entry is resolved by `require_team` and passed down.** Every route above that names
-a team hands the reads the entity it already resolved, as the keyword-only `resolved`, and no read
-below it resolves the reference again: the rule is SPEC-040 R23, its requirement is REQ-F040-39 and
-the decision that settles which spec owns which half is D-082. A `board_page` or a `list_page`
-regenerated from this file therefore pays **one** `team_by_ref` per request — four before the change,
-one after — and the `GET /_/issues?view=list&team={team}` fragment shares the pipeline and the count.
-The keyword is optional in SPEC-040's signatures, so a direct caller of the layer that passes nothing
-keeps the old behaviour; what this spec forbids is a page of this layer that leaves it out.
+**The team of an entry is resolved by `require_team` and passed down.** The three compositions
+whose reads accept the keyword — `GET /{team}/board`, `GET /{team}/list` and the
+`GET /_/issues?view=list&team={team}` fragment — hand `board_page`'s and `list_page`'s reads the
+entity `require_team` already resolved, as the keyword-only `resolved`, and no read below them
+resolves the reference again: the rule is SPEC-040 R23, its requirement is REQ-F040-39 and the
+decision that settles which spec owns which half is D-082. A `board_page` or a `list_page`
+regenerated from this file therefore pays **one** `team_by_ref` per request — four before the
+change, one after — and the fragment shares the pipeline and the count. The detail route is the
+exception and says so: `issue_detail` takes `team`, not `resolved` (SPEC-040 §2.2), because the
+identifier and ULID forms name their own team, so `GET /{team}/issue/{identifier}` passes
+`team=entity.key` when the reference is the number form and lets the other three answer without a
+team. The keyword is optional in SPEC-040's signatures, so a direct caller of the layer that passes
+nothing keeps the old behaviour; what this spec forbids is a `board_page`, a `list_page` or a
+fragment of this layer that leaves it out.
 
 **The history fragment is one capability with two edges, so it needs no exemption.** The timeline's
 transport is `issue history` on the CLI (SPEC-050 §2.5.3.3) and `GET /_/issues/{identifier}/history` here,
@@ -2861,9 +2867,10 @@ Component-specific requirements:
 3. Parse filters from the query string; an invalid value is dropped (it does not break the page)
    except sort/cursor in list (422 with error.html). The ids behind `assignee`, `state` and
    `label` are the entry's one `app.boards.resolve_filters(db, entity.key, *, ..., resolved=entity)`.
-4. `app.boards.list_board(db, *, team=entity.key, resolved=entity, group_by="state",
-   limit_per_group=N)` → `Board`; the header counters beside it are
-   `app.boards.board_counts(db, entity.key, *, resolved=entity)`.
+4. `app.boards.list_board(db, *, team=entity.key, resolved=entity, filters=ListFilters(...),
+   group_by="state", limit_per_group=N)` → `Board`, with the `state_id`, `assignee_id` and
+   `label_id` that step 3 resolved travelling in the `ListFilters`; the header counters beside it
+   are `app.boards.board_counts(db, entity.key, *, resolved=entity)`.
 5. `readmodels.build_board_vm(board, filters, counts)` (pure, no IO): glyphs, due_label,
    is_overdue, chips, counts, urls. It is not a port function (§2.1.5).
 6. `templates.TemplateResponse(request, "board.html", {"page": page, "vm": board_vm})`.

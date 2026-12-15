@@ -2,12 +2,14 @@
 """Count how many times one entry resolves its team (SPEC-040 R23, HIFA-17).
 
 The instrument REQ-F040-39 publishes. It seeds a throwaway database with the real CLI
-(`hifa init` twice, then `hifa issue create` N times), wraps `reads.team_by_ref` in a counter
-and drives the real factory through `TestClient`, printing one line per entry: the number of
-`team_by_ref` calls the entry paid and the references it passed.
+(`hifa init` twice, then `hifa issue create` N times), adds the member `mo` and assigns
+`HIFA-7` to it through the repositories — the CLI has no member verb — wraps
+`reads.team_by_ref` in a counter and drives the real factory through `TestClient`,
+printing one line per entry: the number of `team_by_ref` calls the entry paid and the
+references it passed.
 
-    env -u PYTHONPATH ~/hifa-audit/.venv/bin/python scripts/count_team_by_ref.py
-    ... --issues 140 --keep /tmp/hifa17.db
+    python scripts/count_team_by_ref.py --issues 140
+    ... --keep /tmp/hifa17.db
 
 It is an instrument, not a gate: the exit code stays 0 and the numbers are what a reader
 compares. Run it against the build under test; the same command on the build before R23
@@ -33,11 +35,14 @@ sys.path.insert(0, str(ROOT / "src"))
 from fastapi.testclient import TestClient  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
+from hifa.adapters.clock import SystemClock  # noqa: E402
+from hifa.adapters.idgen import UlidGen  # noqa: E402
 from hifa.adapters.sqlite import reads  # noqa: E402
 from hifa.adapters.sqlite.connection import Database  # noqa: E402
+from hifa.adapters.sqlite.uow import UnitOfWork  # noqa: E402
 from hifa.app import boards  # noqa: E402
 from hifa.cli.main import app as cli_app  # noqa: E402
-from hifa.domain.entities import Team  # noqa: E402
+from hifa.domain.entities import Member, Team  # noqa: E402
 from hifa.web.app import create_app  # noqa: E402
 
 HTMX = {"HX-Request": "true"}
@@ -51,13 +56,51 @@ def _run(runner: CliRunner, *args: str) -> None:
 
 
 def seed(db: Path, issues: int, runner: CliRunner) -> None:
-    """Two teams and `issues` issues in HIFA, all written by the CLI."""
+    """Two teams and `issues` issues in HIFA, all written by the CLI; then the `mo` member."""
     _run(runner, "init", "--team-key", "HIFA")
     _run(runner, "init", "--team-key", "ENG", "--force")
     for number in range(1, issues + 1):
         _run(runner, "issue", "create", f"Seeded issue {number}", "--team", "HIFA")
     if not db.exists():  # pragma: no cover - the CLI resolves the path itself
         raise SystemExit("seed wrote no database")
+    assign_seventh(db)
+
+
+def assign_seventh(db: Path) -> None:
+    """Add the member `mo` and assign `HIFA-7` to it, through the repositories.
+
+    The CLI has no `member` verb (`hifa init` seeds the OS user), so the scenario's `Given`
+    — a board where `?assignee=mo` carries one card — is completed here, the way the test
+    over the same seed does it.
+    """
+    uow = UnitOfWork(db, clock=SystemClock(), idgen=UlidGen())
+    try:
+        with uow.write() as tx:
+            workspace = tx.teams.workspace()
+            if workspace is None:
+                raise SystemExit("seed left no workspace")
+            team = tx.teams.get_by_key(workspace.id, "HIFA")
+            if team is None:
+                raise SystemExit("seed left no HIFA team")
+            issue = tx.issues.get_by_identifier("HIFA-7")
+            if issue is None:
+                raise SystemExit("seed left no HIFA-7")
+            member = tx.members.insert(
+                Member(
+                    id=tx.members.new_id(),
+                    workspace_id=workspace.id,
+                    name="mo",
+                    display_name="mo",
+                    initials="MO",
+                    created_at=tx.members.now,
+                )
+            )
+            tx.teams.add_member(team.id, member.id)
+            tx.issues.update(
+                issue.model_copy(update={"assignee_id": member.id, "updated_at": tx.issues.now})
+            )
+    finally:
+        uow.close()
 
 
 @contextlib.contextmanager
@@ -103,14 +146,14 @@ def measure(db: Path, issues: int) -> list[tuple[str, str, int, list[str]]]:
     # cannot be produced through a route (the entry always passes its own resolution), so the
     # probe calls the read the way a mistaken caller would.
     database = Database(db)
+    wrong = boards.require_team(database, "HIFA")
+    asked = boards.require_team(database, "ENG")
     with counted() as calls:
         try:
-            wrong = boards.require_team(database, "HIFA")
             board = boards.list_board(database, team="ENG", resolved=wrong)  # type: ignore[call-arg]
         except TypeError:  # the build before R23 has no `resolved` parameter
             rows.append(("list_board(ENG, resolved=HIFA)", "n/a", -1, []))
         else:
-            asked = boards.require_team(database, "ENG")
             verdict = "ENG" if board.team_id == asked.id else "WRONG TEAM"
             rows.append(
                 (f"list_board(ENG, resolved=HIFA) -> {verdict}", verdict, len(calls), list(calls))

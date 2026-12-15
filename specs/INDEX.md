@@ -8,15 +8,16 @@ regenerated from scratch**. Convention and flow: [`README.md`](./README.md). Tem
 the Status column of the Map below repeats (SPEC-110, the release pipeline, is the draft, at `version: 3`
 / `spec_revision: 9` after the engine change of D-039, the governed outcome classifier of D-040 and the
 three revisions that followed it).
-Accepted debt P-01…P-09 in [`DECISIONS.md`](./DECISIONS.md) (**81 decisions: D-001 … D-081**, measured with
+Accepted debt P-01…P-09 in [`DECISIONS.md`](./DECISIONS.md) (**82 decisions: D-001 … D-082**, measured with
 `grep -c '^## D-' specs/DECISIONS.md` on 2026-11-24; P-12 closed by D-041, and D-071's third amendment
 block and D-072's correct decisions already numbered — they resolve nothing new, so the count stands. This
 sentence said **72** and was one behind the file at D-073; D-074 (HIFA-46) moves it to 74, D-075 to 75,
 D-076 (HIFA-83) to 76, D-077, which corrects D-076's header and names SPEC-040 the losing spec of that
 conflict, to 77, D-078 (HIFA-83), which folds the case in the parameter and resolves a form before the read,
 to 78, D-079 (HIFA-113), which renders a GFM table and keeps only an aligned cell's `style`, to 79, D-080
-(HIFA-114), which makes the field the control on both detail surfaces, to 80, and D-081 (HIFA-112), which
-links an identifier written in prose through the read's mapping, to 81). Reports in
+(HIFA-114), which makes the field the control on both detail surfaces, to 80, D-081 (HIFA-112), which
+links an identifier written in prose through the read's mapping, to 81, and D-082 (HIFA-17), which settles
+which spec owns the rule and which the composition that passes it, to 82). Reports in
 [`reviews/`](./reviews/).
 
 **State order and state commands (D-034, D-035, D-058):** the canonical seed is

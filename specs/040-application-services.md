@@ -1343,7 +1343,8 @@ Return conventions, mandatory:
   the four resolves `team` exactly as it always did: one `team_by_ref` inside its own
   `ro_connection`. `resolved=Team` is the caller saying *this is that team*: the read issues its
   statements with `resolved.id` and pays **no** reference read, provided the value names the same
-  team — `resolved.id == team or resolved.key == team.upper()`, a pure comparison that costs no
+  team — `resolved.id == team or identifier.normalize_key(resolved.key) ==
+  identifier.normalize_key(team)` (SPEC-020 §2.3), a pure comparison that costs no
   statement. A `resolved` naming another team is **ignored**, not refused: the read falls back to
   the reference read and answers the slow, correct page, so misuse degrades to the old behaviour and
   never to a wrong board. What it is not: a cache (nothing survives the call, §1), a request context
@@ -1865,8 +1866,9 @@ it lives in `domain`; if it needs to read, it lives in `app` and uses the domain
     `GET /_/issues?view=list&team={team}` fragment that SPEC-070 R26's poller reloads on every
     refresh — the three compositions SPEC-070 §2.1.4 and §5.1 publish (D-082) — `GET
     /{team}/issue/{identifier}`, and `hifa issue list --team {team}`, whose one read carries its own
-    resolution. The page entry pays four of these calls, `require_team` included; the fragment shares
-    `list_page`'s pipeline and pays the same four.
+    resolution. Before the change each of the three compositions paid four `team_by_ref` calls,
+    `require_team` included, and the fragment, which shares `list_page`'s pipeline, paid the same
+    four; after it, one.
   - **Why the entry and not the read below it.** `Database` (SPEC-030 §2.1) holds no pool and no
     connection: it is the app's object, not the request's, and every concurrent request shares it. A
     memo of the last team on it would answer a later request with an earlier one's team — the exact
@@ -1874,7 +1876,7 @@ it lives in `domain`; if it needs to read, it lives in `app` and uses the domain
     remember a resolution, and the only correct home for a fact that lives as long as one entry is
     the stack of the function that serves it.
   - **Measured, not assumed.** `scripts/count_team_by_ref.py` — the probe of §9, run as
-    `` env -u PYTHONPATH ~/hifa-audit/.venv/bin/python scripts/count_team_by_ref.py `` over a
+    `` python scripts/count_team_by_ref.py --issues 140 `` over a
     140-issue database seeded by the CLI — wraps `reads.team_by_ref` in a counter and prints one
     line per entry: `GET /HIFA/board`, `GET /HIFA/board?assignee=mo`, `GET /HIFA/list` and
     `GET /_/issues?view=list&team=HIFA` call it **four** times each — `require_team`,
@@ -3081,13 +3083,14 @@ Feature: Application use cases
 ```
 
 **Every `Then the counter is 1` counts the calls its own `When` paid.** The counter is reset at
-each `When`, so the scenario asserts seven entries of one resolution each and never a total; read
-accumulatively the steps would be 1, 2, 3, 4, 5, 6, 7. The convention is what makes the failure R23
-names detectable: a module-level memo of the last team — the shape A8 forbids and the first bullet
-of R23 rejects — would answer the first `When` from the database and the next six from the memo, so
-those steps would read **0** and fail. The last `When` is the misuse branch of REQ-F040-39 and it is
-a call of the read, not of a route: no route of this layer can pass another team's `resolved`, which
-is exactly why the guard needs its own step. It asserts both halves of the fallback — one
+each `When`, so the scenario asserts six entries and one call of the read, of one resolution each,
+and never a total; read accumulatively the steps would be 1, 2, 3, 4, 5, 6, 7. The convention is what
+makes the failure R23 names detectable: a module-level memo of the last team — the shape A8 forbids
+and the second bullet of R23 rejects — would answer the first `When` from the database and the next
+four from the memo, so those steps would read **0** and fail. The last `When` is the misuse branch
+of REQ-F040-39 and it is a call of the read, not of a route: no route of this layer can pass another
+team's `resolved`, which is exactly why the guard needs its own step. It asserts both halves of the
+fallback — one
 `team_by_ref`, so the read went to the database, and ENG's own columns with no HIFA issue — because a
 read that trusted the value it was handed would answer **zero** calls with HIFA's board.
 
@@ -3202,13 +3205,14 @@ contract it must meet.
 
 - **A team resolution per entry, measured by a versioned probe**: R23 and REQ-F040-39 are measured by
   `scripts/count_team_by_ref.py`, which seeds a throwaway database with the real CLI (the teams HIFA
-  and ENG and 140 issues), wraps `hifa.adapters.sqlite.reads.team_by_ref` in a counter and drives the
+  and ENG and 140 issues), adds the member `mo` with `HIFA-7` assigned, wraps
+  `hifa.adapters.sqlite.reads.team_by_ref` in a counter and drives the
   real factory through `TestClient`, one line per entry. Run on 2026-12-15 against the build of
   `5238e5c` — the tree this revision was written over, where the four reads do not take `resolved`
   yet:
 
   ```
-  $ env -u PYTHONPATH ~/hifa-audit/.venv/bin/python scripts/count_team_by_ref.py --issues 140
+  $ python scripts/count_team_by_ref.py --issues 140
   database: 140 issues seeded by the CLI, teams HIFA and ENG
   GET /HIFA/board                    status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
   GET /HIFA/board?assignee=mo        status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
@@ -3216,7 +3220,7 @@ contract it must meet.
   GET /HIFA/issue/HIFA-1             status=200  team_by_ref=1    ['HIFA']
   GET /_/issues?view=list&team=HIFA  status=200  team_by_ref=4    ['HIFA', 'HIFA', 'HIFA', 'HIFA']
   GET /NOPE/board                    status=404  team_by_ref=1    ['NOPE']
-  hifa issue list --team HIFA        status=0    team_by_ref=1    ['01M9W0M3B8GPTQV9FR8V5P7MN6']
+  hifa issue list --team HIFA        status=0    team_by_ref=1    ['01M9W1G48J2WKVEJM94C9YYS35']
   list_board(ENG, resolved=HIFA)     status=n/a  team_by_ref=n/a  []
   ```
 
@@ -3253,12 +3257,16 @@ contract it must meet.
   REQ-F040-39 unreachable. D-082 records the split — this spec owns the read contract and the rule,
   SPEC-070 owns the composition that passes the value — and SPEC-070's rows and flow now name the
   `Team` that travels, with `spec_revision` 46 → 47. Both specs point at D-082.
-  (2) **The guard is the resolver's own comparison.** It was written `resolved.key == team.upper()`,
-  which folds and strips one side only; `team_by_ref` strips the reference and folds both sides in
-  the parameter (`src/hifa/adapters/sqlite/reads.py`), so a reference with surrounding spaces or a
-  key stored in another case declined a legitimate match and fell back to a silent second
-  resolution. R23, REQ-F040-39 and the note of revision 43 now read `resolved.id == team` or
-  `identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` (SPEC-020 §2.3).
+  (2) **The guard is the resolver's own comparison.** The first version folded and stripped the
+  reference but upper-cased the caller's key — one side only; `team_by_ref` strips the reference and
+  folds both sides in the parameter (`src/hifa/adapters/sqlite/reads.py`), so a reference with
+  surrounding spaces or a key stored in another case declined a legitimate match and fell back to a
+  silent second resolution. R23, REQ-F040-39 and the note of revision 43 now read
+  `resolved.id == team` or `identifier.normalize_key(resolved.key) ==
+  identifier.normalize_key(team)` (SPEC-020 §2.3), and §2.2 publishes the same comparison. Revision
+  44 has not been integrated — the branch has not merged — so the correction to §2.2, which still
+  carried the old guard when 44 was written, lands in the same 44 here instead of in a 45 that never
+  existed in `main`.
   (3) **The scenario gained the fragment, the content and the misuse branch.** The fragment
   `GET /_/issues?view=list&team=HIFA` is an entry — the URL SPEC-070 R26's poller reloads on every
   refresh — and it paid four resolutions; it is a step now and R23 names it among the entries. The
@@ -3270,10 +3278,12 @@ contract it must meet.
   paid, and the prose beside the scenario says so, because the convention decides whether a
   module-level memo passes or fails.
   (4) **The numbers name their instrument.** `scripts/count_team_by_ref.py` seeds two teams and 140
-  issues with the CLI, wraps `reads.team_by_ref` in a counter and prints one line per entry; its
-  output is the table §9 carries (4, 4, 4, 1, 4, 1, 1), and the scenario's concrete expectations —
-  140 open, `HIFA-7` the only card of `?assignee=mo`, the listing's first 50 identifiers — are the
-  seed it describes.
+  issues with the CLI, then adds the member `mo` and assigns `HIFA-7` through the repositories — the
+  CLI has no member verb — so its `?assignee=mo` line measures a filtered board and not the
+  unfiltered one; it wraps `reads.team_by_ref` in a counter and prints one line per entry. Its
+  output is the table §9 carries (4, 4, 4, 1, 4, 1, 1): the probe measures the calls, not the
+  content, and the content assertions — 140 open, `HIFA-7` the only card of `?assignee=mo`, the
+  listing's first 50 identifiers — belong to the scenario's test over the same seed.
 - spec_revision 43 (2026-12-15): **the team of an entry is resolved once (HIFA-17).** `version`
   14 → 15: four signatures of §2.2 gain a keyword-only, defaulted `resolved: Team | None`, and a
   keyword of a published signature is public contract, so the version moves even though no caller
@@ -3290,10 +3300,10 @@ contract it must meet.
   passes it and nothing else changes. The parameter is optional, so the CLI, the API, the fragments
   and every existing call keep the old behaviour and the old contract — which is what makes this a
   `version` bump and not a break. Its guard is pure (`resolved.id == team or
-  identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` — `team.upper()` at
-  revision 43, corrected at 44 below), so a value naming another team is ignored instead of trusted,
-  and misuse degrades to the slow correct page. R23 states the rule, REQ-F040-39 the requirement and
-  §7 the scenario that counts.
+  identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` — the one-sided
+  comparison of revision 43, corrected at 44 below), so a value naming another team is ignored
+  instead of trusted, and misuse degrades to the slow correct page. R23 states the rule,
+  REQ-F040-39 the requirement and §7 the scenario that counts.
   (3) **The alternatives were evaluated and are named here, because the rejected ones are the ones
   a later revision will reach for again.** A memo of the last team on `Database` is wrong and not
   merely inelegant: `Database` (SPEC-030 §2.1) holds no pool and no connection, it is built by
