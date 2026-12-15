@@ -376,7 +376,11 @@ def _list_filters(
     offset: int = 0,
     limit: int = DEFAULT_LIMIT,
 ) -> ListFilters:
-    """The query string as a `ListFilters` with the ids resolved."""
+    """The query string as a `ListFilters` with the ids resolved.
+
+    `team` is the entry's one resolution: it travels to `resolve_filters` as `resolved`, so
+    the filter ids cost no `team_by_ref` of their own (SPEC-040 R23).
+    """
     raw = _filters(request)
     ids = boards.resolve_filters(
         _database(request),
@@ -384,6 +388,7 @@ def _list_filters(
         state=raw["state"],
         assignee=raw["assignee"],
         label=raw["label"],
+        resolved=team,
     )
     label_id = ids["label_id"]
     return ListFilters(
@@ -407,9 +412,9 @@ def _list_page(request: Request, team: Team, filters: dict[str, str | None]) -> 
     sort = request.query_params.get("sort") or "manual"
     cursor, offset, limit = _pagination(request)
     page = boards.list_issues(
-        db, _list_filters(request, team, cursor=cursor, offset=offset, limit=limit)
+        db, _list_filters(request, team, cursor=cursor, offset=offset, limit=limit), resolved=team
     )
-    counts = boards.board_counts(db, team.key)
+    counts = boards.board_counts(db, team.key, resolved=team)
     return readmodels.build_list_vm(
         page,
         team=readmodels.team_vm(team),
@@ -467,6 +472,7 @@ def board_page(request: Request, team: str) -> HTMLResponse:
     board = boards.list_board(
         db,
         team=entity.key,
+        resolved=entity,
         filters=_list_filters(request, entity, limit=limit),
         limit_per_group=limit,
     )
@@ -474,7 +480,7 @@ def board_page(request: Request, team: str) -> HTMLResponse:
         board,
         team=readmodels.team_vm(entity),
         filters=filters,
-        counts=boards.board_counts(db, entity.key),
+        counts=boards.board_counts(db, entity.key, resolved=entity),
         today=_today(),
         can_write=_can_write(request),
     )
@@ -592,7 +598,11 @@ def _search_team_filter(teams: list[dict[str, object]], team: str) -> dict[str, 
 
 @router.get("/_/issues", dependencies=[HTMX])
 def issues_fragment(request: Request, view: str = "list", team: str = "") -> HTMLResponse:
-    """Rows (`view=list`) or the whole board (`view=board`) of one team."""
+    """Rows (`view=list`) or the whole board (`view=board`) of one team.
+
+    `entity` is this fragment's one resolution of the team — `_team_or_default` answers it —
+    and it travels to every read below as `resolved` (SPEC-040 R23, D-082).
+    """
     entity = _team_or_default(request, team)
     if view == "board":
         db = _database(request)
@@ -600,13 +610,14 @@ def issues_fragment(request: Request, view: str = "list", team: str = "") -> HTM
         board = boards.list_board(
             db,
             team=entity.key,
+            resolved=entity,
             filters=_list_filters(request, entity),
         )
         vm = readmodels.build_board_vm(
             board,
             team=readmodels.team_vm(entity),
             filters=filters,
-            counts=boards.board_counts(db, entity.key),
+            counts=boards.board_counts(db, entity.key, resolved=entity),
             today=_today(),
             can_write=_can_write(request),
         )

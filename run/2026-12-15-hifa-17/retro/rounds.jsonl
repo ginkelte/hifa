@@ -1,0 +1,10 @@
+baseline: 2026-12-15-hifa-17 2026-12-15
+{"duracion": 500, "fase": "P1", "ronda": 1, "tarea": "specs/040-application-services.md", "tokens": 268862, "veredicto": "ok"}
+{"duracion": 392, "fase": "P2", "ronda": 1, "tarea": "run/2026-12-15-hifa-17/review.md", "tokens": 177950, "veredicto": "fail"}
+{"duracion": 628, "fase": "P2-fix2", "ronda": 2, "tarea": "specs/040 + specs/070 + DECISIONS + INDEX", "tokens": 164327, "veredicto": "ok"}
+{"duracion": 456, "fase": "P2-r2", "ronda": 3, "tarea": "run/2026-12-15-hifa-17/review-r2.md", "tokens": 188029, "veredicto": "fail"}
+{"duracion": 382, "fase": "P2-fix3", "ronda": 4, "tarea": "specs/040 + specs/070 + INDEX + scripts", "tokens": 107477, "veredicto": "ok"}
+{"duracion": 695, "fase": "P4", "ronda": 1, "tarea": "src/hifa/app/boards.py + src/hifa/web/app.py + tests/e2e/web/", "tokens": 164954, "veredicto": "ok"}
+{"duracion": null, "fase": "P4-fix", "ronda": 2, "tarea": "specs/040-application-services.md", "tokens": null, "veredicto": "ok"}
+{"duracion": 1557, "fase": "P5", "ronda": 1, "tarea": "run/2026-12-15-hifa-17/verify.md", "tokens": 264563, "veredicto": "ok"}
+{"cierre": "ok", "cuentas": "coincidentes=0 solo_adversario=0 solo_retrospector=0 solo_retrospector_desde_blind=0", "duracion": 4610, "rondas": 8, "sin-medir": 1, "tokens": 1336162}

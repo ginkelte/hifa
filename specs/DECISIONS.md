@@ -5331,3 +5331,54 @@ of the mapping's `team_key` passes — so `16-dashboard.feature` and SPEC-070 §
 scenarios, each `@deferred(HIFA-112)`, and (6) now reads **259 scenarios (247 `Scenario` + 12
 `Scenario Outline`)**, measured with `grep -cE '^  (Scenario|Scenario Outline):'` over
 `specs/acceptance/` on 2026-11-24, with §7 of SPEC-070 at **99**.
+
+## D-082 — A team is resolved once per entry: SPEC-040 owns the read contract, SPEC-070 the composition that passes it
+
+**Date:** 2026-12-15 · **Wins:** SPEC-040 §4.1 (R23) and §4.2 (REQ-F040-39), the rule and the
+signatures it publishes · **Touches:** SPEC-040 §4.1, §4.2, §7, §9 and the frontmatter
+(`spec_revision` 43 → 44, `version` stays 15); `specs/070-web-dashboard.md` §2.1.4, §5.1 and §11
+(`spec_revision` 46 → 47, `version` stays 14); `specs/INDEX.md`; `scripts/count_team_by_ref.py`
+
+Two specs were publishing opposite instructions about one border. SPEC-040 R23 states that within one
+HTTP entry the team reference is resolved once, and REQ-F040-39 gives the four reads a keyword-only
+`resolved` to carry it — but this spec governs `src/hifa/app/**`, and the entry that composes those
+reads is `board_page`/`list_page`, which SPEC-070 governs. SPEC-070 §2.1.4 published, as the *actual
+call* of both routes, `app.boards.list_board(db, *, team=key, …)` and `app.boards.list_issues(db,
+ListFilters(…))`, and §5.1 repeated the first; neither carried `resolved`, and no signature of SPEC-040
+appeared anywhere in that file. Regenerating `web/` from its own spec therefore reproduces the entry of
+four resolutions, the requirement is unreachable from the corpus, and a reviewer who follows
+`AGENTS.md` §3 — code is derived from specs — has no spec that says what the code must do.
+
+**The split is the one the layers already have.** SPEC-040 owns the reads: their signatures, the guard
+that decides whether a `resolved` names the same team, and the rule that a read receiving it issues no
+`team_by_ref`. SPEC-070 owns the composition: which reads a route calls, in what order, and what it
+hands them. The rule is therefore stated once, in R23, and the composition names the value it passes;
+neither spec restates the other's half. This is what makes the pair regenerable: `app/` rebuilt from
+SPEC-040 answers the four signatures, and `web/` rebuilt from SPEC-070 calls them with `resolved` in
+hand, so the count the scenario asserts is a property of two specs read together and not of the
+current code.
+
+**The losing spec was adjusted in the same change, not in a later one.** SPEC-070's two rows now publish
+the whole pipeline of each route — `resolve_filters`, the board or listing read, and `board_counts` —
+because `team_by_ref` is paid by all three and a single-call row cannot show a count of one; §5.1's
+step 2 is `require_team` as *the one resolution of the entry* and steps 3 and 4 pass its answer down.
+`version` stays 14 there: no route, form, header, template or read-model key of that layer moves, and
+the signature that does move is SPEC-040's, whose own `version` went 14 → 15 for it.
+
+**The entries the rule binds are named, and the fragment is one of them.** `GET /{team}/board`,
+`GET /{team}/list`, the `GET /_/issues?view=list&team={team}` fragment SPEC-070 R26's poller reloads on
+every refresh, `GET /{team}/issue/{identifier}` and `hifa issue list --team {team}`. The fragment was
+measured at four like the two pages and had been left out of the scenario; it is a step now. The
+scenario also asserts what the counter cannot: the header counters of the unfiltered board, the single
+card of `?assignee=mo`, the listing's first 50 identifiers, and — in the last step — a `list_board`
+handed another team's `resolved`, which must issue its own `team_by_ref` and answer the team it was
+asked for. The guard that decides the match is `resolved.id == team` or
+`identifier.normalize_key(resolved.key) == identifier.normalize_key(team)` (SPEC-020 §2.3), the same
+`strip()` and fold `team_by_ref` applies to the reference it resolves, so a legitimate match is not
+declined into a silent second resolution.
+
+**The numbers have an instrument.** `scripts/count_team_by_ref.py` seeds two teams and 140 issues with
+the CLI, wraps `reads.team_by_ref` in a counter and drives the real factory through `TestClient`; its
+output on the build before the change is the table SPEC-040 §9 carries (4, 4, 4, 1, 4, 1, 1) and the
+one the scenario formalises. It is a probe of the measurement and not a product surface: it asserts
+nothing and exits 0.

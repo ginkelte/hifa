@@ -13,6 +13,7 @@ from dataclasses import replace
 from hifa.adapters.sqlite import reads
 from hifa.adapters.sqlite.connection import Database
 from hifa.adapters.sqlite.reads import Board, IssueDetail, IssueListItem, IssuePage, ListFilters
+from hifa.domain import identifier
 from hifa.domain.entities import IssueRelation, Team
 from hifa.domain.errors import NotFound, Validation
 
@@ -110,6 +111,22 @@ def teams_with_counts(db: Database) -> tuple[tuple[Team, int], ...]:
             conn.close()
 
 
+def _names_the_team(resolved: Team | None, ref: str) -> bool:
+    """True when `resolved` is the team `ref` names — a pure comparison, no statement.
+
+    The one guard of R23 (SPEC-040 §2.2): the ULID matches as it arrived, the key with
+    `identifier.normalize_key` on both sides — the `strip()` and the fold `team_by_ref`
+    applies to the reference it resolves — so a key typed with spaces or in another case
+    still matches. A value that names another team is not refused; the caller falls back
+    to the reference read and answers the slow, correct page.
+    """
+    if resolved is None:
+        return False
+    return resolved.id == ref or identifier.normalize_key(resolved.key) == identifier.normalize_key(
+        ref
+    )
+
+
 def require_team(db: Database, ref: str) -> Team:
     """Team by key or ULID; `NotFound(team, key=ref)` when it does not exist."""
     conn = db.ro_connection()
@@ -129,19 +146,20 @@ def resolve_filters(
     state: str | None = None,
     assignee: str | None = None,
     label: str | None = None,
+    resolved: Team | None = None,
 ) -> dict[str, str | None]:
     """Filter values (name or ULID) to ids; an unknown value is dropped, not an error."""
     conn = db.ro_connection()
     try:
-        resolved = reads.team_by_ref(conn, team)
-        if resolved is None:
+        held = resolved if _names_the_team(resolved, team) else reads.team_by_ref(conn, team)
+        if held is None:
             raise NotFound(resource="team", key=team)
-        return reads.resolve_filters(conn, resolved.id, state=state, assignee=assignee, label=label)
+        return reads.resolve_filters(conn, held.id, state=state, assignee=assignee, label=label)
     finally:
         conn.close()
 
 
-def list_issues(db: Database, filters: ListFilters) -> IssuePage:
+def list_issues(db: Database, filters: ListFilters, *, resolved: Team | None = None) -> IssuePage:
     """Keyset page of the listing; `filters.team_id` may be a key or a ULID.
 
     The page size and the ordering are re-checked here, not only in `ListFilters`: an object
@@ -170,12 +188,14 @@ def list_issues(db: Database, filters: ListFilters) -> IssuePage:
 
     conn = db.ro_connection()
     try:
-        resolved = reads.team_by_ref(conn, filters.team_id)
-        if resolved is None:
-            raise NotFound(resource="team", key=filters.team_id)
-        return reads.list_view(
-            conn, replace(filters, team_id=resolved.id, order=order, limit=limit)
+        held = (
+            resolved
+            if _names_the_team(resolved, filters.team_id)
+            else reads.team_by_ref(conn, filters.team_id)
         )
+        if held is None:
+            raise NotFound(resource="team", key=filters.team_id)
+        return reads.list_view(conn, replace(filters, team_id=held.id, order=order, limit=limit))
     finally:
         conn.close()
 
@@ -184,6 +204,7 @@ def list_board(
     db: Database,
     *,
     team: str,
+    resolved: Team | None = None,
     filters: ListFilters | None = None,
     group_by: str = "state",
     limit_per_group: int = 50,
@@ -195,13 +216,13 @@ def list_board(
     """
     conn = db.ro_connection()
     try:
-        resolved = reads.team_by_ref(conn, team)
-        if resolved is None:
+        held = resolved if _names_the_team(resolved, team) else reads.team_by_ref(conn, team)
+        if held is None:
             raise NotFound(resource="team", key=team)
         return reads.board_view(
             conn,
-            team_id=resolved.id,
-            filters=None if filters is None else replace(filters, team_id=resolved.id),
+            team_id=held.id,
+            filters=None if filters is None else replace(filters, team_id=held.id),
             group_by=group_by,
             limit_per_group=limit_per_group,
         )
@@ -209,14 +230,14 @@ def list_board(
         conn.close()
 
 
-def board_counts(db: Database, team: str) -> dict[str, int]:
+def board_counts(db: Database, team: str, *, resolved: Team | None = None) -> dict[str, int]:
     """`{"open", "urgent", "total"}` of one team."""
     conn = db.ro_connection()
     try:
-        resolved = reads.team_by_ref(conn, team)
-        if resolved is None:
+        held = resolved if _names_the_team(resolved, team) else reads.team_by_ref(conn, team)
+        if held is None:
             raise NotFound(resource="team", key=team)
-        return reads.team_counts(conn, resolved.id)
+        return reads.team_counts(conn, held.id)
     finally:
         conn.close()
 

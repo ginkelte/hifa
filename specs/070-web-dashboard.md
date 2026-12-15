@@ -4,7 +4,7 @@ title: Web dashboard — Jinja views, htmx fragments, assets and command palette
 component: entry
 status: review
 version: 14
-spec_revision: 46
+spec_revision: 47
 depends_on: [SPEC-000, SPEC-010, SPEC-040, SPEC-060]
 implements:
   - src/hifa/web/**
@@ -13,7 +13,7 @@ implements:
 acceptance: specs/acceptance/001-mvp-v1/16-dashboard.feature
 owner: Ginkelte
 created: 2026-11-08
-updated: 2026-11-24
+updated: 2026-12-15
 ---
 
 # SPEC-070 — Web dashboard
@@ -314,8 +314,8 @@ from SPEC-040 §2.2, with that spec's signature and without its own adapters. Th
 
 | Route | Actual call | Notes |
 |---|---|---|
-| `GET /{team}/board` | `app.boards.list_board(db, *, team=key, filters=ListFilters(...), group_by="state", limit_per_group=N)` | `N` in `1..200`, default 50 (D-011); `team` by key or ULID; filters — `q` included — travel in **one** `ListFilters`, never as loose kwargs (D-027) |
-| `GET /{team}/list`, `GET /_/issues?view=list` | `app.boards.list_issues(db, ListFilters(team_id=..., order=..., limit=..., cursor=..., offset=...))` | returns `IssuePage` (`items`, `next_cursor`, `has_more`) — owner SPEC-030 §2.6 |
+| `GET /{team}/board` | `app.boards.resolve_filters(db, team, *, state=..., assignee=..., label=..., resolved=resolved)`, then `app.boards.list_board(db, *, team=team, resolved=resolved, filters=ListFilters(...), group_by="state", limit_per_group=N)`, then `app.boards.board_counts(db, team, *, resolved=resolved)` | `N` in `1..200`, default 50 (D-011); `team` by key or ULID; filters — `q` included — travel in **one** `ListFilters`, never as loose kwargs (D-027). `resolved` is the `Team` this route's `require_team` already answered: the one resolution of the entry is passed to the three reads that follow it, so none of them issues its own `team_by_ref` (SPEC-040 R23, D-082). The order is the code's: the filter ids resolve first, the board second, the header counters last |
+| `GET /{team}/list`, `GET /_/issues?view=list` | `app.boards.resolve_filters(db, team, *, state=..., assignee=..., label=..., resolved=resolved)`, then `app.boards.list_issues(db, ListFilters(team_id=..., order=..., limit=..., cursor=..., offset=...), resolved=resolved)`, then `app.boards.board_counts(db, team, *, resolved=resolved)` | returns `IssuePage` (`items`, `next_cursor`, `has_more`) — owner SPEC-030 §2.6. The page and the fragment share this pipeline, so both pay one `require_team` and one `resolved` per read; the filter ids are resolved once per entry, not once per read (`resolve_filters` is the read a filter would otherwise re-resolve, SPEC-040 R23, D-082) |
 | `GET /{team}/issue/{identifier}` | `app.boards.issue_detail(db, ref, include=frozenset({"comments", "history"}), include_trashed=True)` | `NotFound(issue)` ⇒ `404`, **except** for an issue the trash holds, which the keyword returns so the page can render it with `Restore` alone (§2.1.1, D-059). The two names are the ones of SPEC-040 §2.2's `DETAIL_INCLUDE` whose collection `IssueDetail` carries (SPEC-060 §2.5.1, SPEC-050 §2.5.3.2): the constant's third name is `attachments`, no v1 envelope has a key for it (GAP-07), and passing the whole constant would run SQL-7 row 12 for a collection this layer does not render (D-027) |
 | `…/panel` | `app.boards.issue_detail(db, ref, include=frozenset({"comments", "history"}), include_trashed=True)` | the panel renders the comments, so it pays for them: one extra read in an explicit user action, never in a board render (D-029); the same set and the same keyword, so the panel of a trashed issue is `200` too (`Restore` alone, §2.1.1, D-059) |
 | `/_/issues/{id}/row` | `app.boards.issue_detail(db, ref)` | empty `include`: only the base `IssueDetail` — the constant is deliberately **not** the default (D-027) — and **no** `include_trashed`, so a trashed identifier is `404` here while its page answers `200` (§2.1.1, D-059) |
@@ -335,6 +335,21 @@ from SPEC-040 §2.2, with that spec's signature and without its own adapters. Th
 
 A signature change in SPEC-040 propagates here with a `spec_revision` bump; a new function is never
 added in `web/` just to make the route "fit".
+
+**The team of an entry is resolved by `require_team` and passed down.** The three compositions
+whose reads accept the keyword — `GET /{team}/board`, `GET /{team}/list` and the
+`GET /_/issues?view=list&team={team}` fragment — hand `board_page`'s and `list_page`'s reads the
+entity `require_team` already resolved, as the keyword-only `resolved`, and no read below them
+resolves the reference again: the rule is SPEC-040 R23, its requirement is REQ-F040-39 and the
+decision that settles which spec owns which half is D-082. A `board_page` or a `list_page`
+regenerated from this file therefore pays **one** `team_by_ref` per request — four before the
+change, one after — and the fragment shares the pipeline and the count. The detail route is the
+exception and says so: `issue_detail` takes `team`, not `resolved` (SPEC-040 §2.2), because the
+identifier and ULID forms name their own team, so `GET /{team}/issue/{identifier}` passes
+`team=entity.key` when the reference is the number form and lets the other three answer without a
+team. The keyword is optional in SPEC-040's signatures, so a direct caller of the layer that passes
+nothing keeps the old behaviour; what this spec forbids is a `board_page`, a `list_page` or a
+fragment of this layer that leaves it out.
 
 **The history fragment is one capability with two edges, so it needs no exemption.** The timeline's
 transport is `issue history` on the CLI (SPEC-050 §2.5.3.3) and `GET /_/issues/{identifier}/history` here,
@@ -2846,9 +2861,16 @@ Component-specific requirements:
 ```
 1. GET /{team}/board → web router.
 2. Resolve team by key (404 if it does not exist) and can_write (process read_only).
+   `entity = app.boards.require_team(db, team)` is **the one resolution of this entry** (SPEC-040
+   R23): the value travels as `resolved` to every read step 3 and step 4 call, so none of them
+   issues a second `team_by_ref` and the page costs one statement for the team, not four (D-082).
 3. Parse filters from the query string; an invalid value is dropped (it does not break the page)
-   except sort/cursor in list (422 with error.html).
-4. `app.boards.list_board(db, *, team=key, group_by="state", limit_per_group=N)` → `Board`.
+   except sort/cursor in list (422 with error.html). The ids behind `assignee`, `state` and
+   `label` are the entry's one `app.boards.resolve_filters(db, entity.key, *, ..., resolved=entity)`.
+4. `app.boards.list_board(db, *, team=entity.key, resolved=entity, filters=ListFilters(...),
+   group_by="state", limit_per_group=N)` → `Board`, with the `state_id`, `assignee_id` and
+   `label_id` that step 3 resolved travelling in the `ListFilters`; the header counters beside it
+   are `app.boards.board_counts(db, entity.key, *, resolved=entity)`.
 5. `readmodels.build_board_vm(board, filters, counts)` (pure, no IO): glyphs, due_label,
    is_overdue, chips, counts, urls. It is not a port function (§2.1.5).
 6. `templates.TemplateResponse(request, "board.html", {"page": page, "vm": board_vm})`.
@@ -4069,6 +4091,22 @@ Feature: hifa web dashboard
 
 ## 11. Notes
 
+- spec_revision 47 (2026-12-15): **the composition of `board_page` and `list_page` names the team it
+  passes, so SPEC-040 R23 is reachable from this spec (HIFA-17, D-082).** `version` stays 14: no
+  route, form, header, template or read-model key of this layer changes — what changes is the call
+  each route makes into a signature SPEC-040 already bumped (§2.1.4). The previous revision published
+  `list_board(db, *, team=key, ...)` and `list_issues(db, ListFilters(...))` as the *actual call* of
+  the two compositions, and neither carried the `resolved` SPEC-040 REQ-F040-39 adds; a `web/`
+  regenerated from this file would have reproduced the four resolutions per entry the change exists
+  to remove, and the requirement would have been unreachable from the corpus. (1) **Both rows of
+  §2.1.4 now publish the whole pipeline** — `resolve_filters`, the board or listing read, and
+  `board_counts` — instead of one call of the three, because `team_by_ref` is paid by all three and a
+  single-call row cannot show a count of one. (2) **§5.1 says where the value comes from**: step 2 is
+  `require_team` and is *the one resolution of the entry*, steps 3 and 4 pass its answer down, and the
+  rule that no read below resolves again is SPEC-040 R23's. (3) **The `/_/issues?view=list` fragment
+  shares `_list_page`**, so it inherits the same three calls and the same count; §2.1.4 says so in
+  the row instead of leaving a reader to infer it from §5.2's "no parallel path". No scenario of §7
+  moves: the counting scenario lives in SPEC-040 §7, where the read it measures is declared.
 - spec_revision 46 (2026-11-24): **the related issue's title is a link, and the block's markup is declared.**
   `version` 13 → 14, because §2 gains a declared key of a read model and a class name of a template; the
   `spec_revision` is 45 → 46. **This revision declares markup and not a scenario**: the corpus stays **259**
