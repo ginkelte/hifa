@@ -1,0 +1,110 @@
+{
+  "base": {
+    "medidas": 7,
+    "sesiones": 7
+  },
+  "baseline": {
+    "cuenta": "no",
+    "fecha": "2026-12-15"
+  },
+  "blind": {
+    "despachos": 0,
+    "estado": "faltante",
+    "faltante": 0,
+    "ok": 0
+  },
+  "commits": {
+    "declarados": 0,
+    "resueltos": 0,
+    "sin-resolver": []
+  },
+  "evidencia": "ok",
+  "fases": [
+    {
+      "dispatch": 1,
+      "duracion": 500,
+      "fase": "P1",
+      "report": 1,
+      "rondas": [
+        1
+      ],
+      "tokens": 268862,
+      "veredictos": [
+        "ok"
+      ]
+    },
+    {
+      "dispatch": 2,
+      "duracion": 1858,
+      "fase": "P2",
+      "report": 4,
+      "rondas": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "tokens": 637783,
+      "veredictos": [
+        "fail",
+        "ok",
+        "fail",
+        "ok"
+      ]
+    },
+    {
+      "dispatch": 1,
+      "duracion": 695,
+      "fase": "P4",
+      "report": 2,
+      "rondas": [
+        1,
+        2
+      ],
+      "tokens": 164954,
+      "veredictos": [
+        "ok",
+        "ok"
+      ]
+    },
+    {
+      "dispatch": 1,
+      "duracion": 1557,
+      "fase": "P5",
+      "report": 1,
+      "rondas": [
+        1
+      ],
+      "tokens": 264563,
+      "veredictos": [
+        "ok"
+      ]
+    },
+    {
+      "dispatch": 1,
+      "duracion": null,
+      "fase": "P8",
+      "report": 0,
+      "rondas": [],
+      "tokens": null,
+      "veredictos": []
+    }
+  ],
+  "git": {
+    "presente": true,
+    "protocol": "8a61427"
+  },
+  "journal": {
+    "dispatch": 6,
+    "gate": 4,
+    "gate-ok": 4,
+    "lineas": 29,
+    "report": 8,
+    "sin-reporte": 1
+  },
+  "rondas": {
+    "sin-medir": 1,
+    "total": 8
+  },
+  "run": "2026-12-15-hifa-17"
+}
