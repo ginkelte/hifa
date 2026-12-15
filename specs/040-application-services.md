@@ -3055,7 +3055,7 @@ Feature: Application use cases
     Then the title of ENG-1 is "New"
 
   @REQ-F040-39
-  @deferred(HIFA-17)
+  @test(tests/e2e/web/test_team_resolution.py::test_one_entry_resolves_the_team_once)
   Scenario: an entry resolves the team once, however many reads it composes
     Given the HIFA and ENG teams and 140 issues in HIFA, HIFA-7 assigned to the member "mo"
     And the dashboard built by create_app over that database
