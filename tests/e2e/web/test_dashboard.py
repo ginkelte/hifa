@@ -51,6 +51,7 @@ COLUMN = re.compile(
     r'<section class="column" data-state-id="([^"]+)" data-position="([^"]+)">(.*?)</section>', re.S
 )
 ROW_IDS = re.compile(r'<tr id="issue-([A-Z]+-\d+)"')
+CARD_IDS = re.compile(r'id="card-([A-Z]+-\d+)"')
 NEXT_URL = re.compile(r'class="btn pager-next" href="([^"]+)"')
 
 
@@ -466,22 +467,16 @@ def test_board_filters_by_parent(seeded: SimpleNamespace) -> None:
     _run("issue", "create", "Child of SSO", "--parent", "ENG-1")
     response = seeded.client.get("/ENG/board", params={"parent": "ENG-1"})
     assert response.status_code == 200
-    assert 'id="card-ENG-4"' in response.text
-    assert 'id="card-ENG-1"' not in response.text
+    assert CARD_IDS.findall(response.text) == ["ENG-4"]
 
 
 @pytest.mark.parametrize("view", ["list", "board"])
 def test_parent_filter_renders_a_removable_chip(seeded: SimpleNamespace, view: str) -> None:
-    response = seeded.client.get(f"/ENG/{view}", params={"parent": "ENG-1"})
+    response = seeded.client.get(f"/ENG/{view}", params={"parent": "ENG-1", "state": "Todo"})
     assert response.status_code == 200
     assert 'name="parent" value="ENG-1"' in response.text
-    assert (
-        re.search(
-            rf'<a class="chip" href="/ENG/{view}[^"]*">ENG-1<span class="chip-x"',
-            response.text,
-        )
-        is not None
-    )
+    assert f'href="/ENG/{view}?state=Todo">ENG-1<span class="chip-x"' in response.text
+    assert f'href="/ENG/{view}?parent=ENG-1">Todo<span class="chip-x"' in response.text
 
 
 def test_an_unknown_parent_filter_is_dropped(seeded: SimpleNamespace) -> None:

@@ -199,6 +199,30 @@ def test_search_filters_by_parent(cli: Cli) -> None:
     assert [hit["identifier"] for hit in by_ulid["hits"]] == [child]
 
 
+def test_a_negated_parent_token_does_not_drop_root_issues(cli: Cli) -> None:
+    parent = cli.create("Parent issue")
+    cli.create("Direct child", "--parent", parent)
+    cli.create("Unrelated issue")
+
+    payload = json_stdout(cli.run("search", "--json", "--", "-parent:ENG-1"))
+
+    assert payload["backend"] == "like"
+    assert sorted(hit["identifier"] for hit in payload["hits"]) == ["ENG-1", "ENG-2", "ENG-3"]
+
+
+def test_an_unknown_parent_is_zero_hits_for_search_but_not_found_for_list(cli: Cli) -> None:
+    cli.create("Parent issue")
+
+    searched = cli.run("search", "--parent", "ENG-999", "--json")
+    assert searched.exit_code == 0
+    assert json_stdout(searched)["hits"] == []
+
+    listed = cli.run("issue", "list", "--parent", "ENG-999", "--json")
+    assert listed.exit_code == 3
+    error = error_json(listed)
+    assert (error["code"], error["field"]) == ("not_found", "parent")
+
+
 def test_a_flag_overrides_the_filter_the_text_carried(cli: Cli) -> None:
     cli.create("Deploy roto", "--state", "Done")
     cli.create("Deploy en curso", "--state", "In Progress")
