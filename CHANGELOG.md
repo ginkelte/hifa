@@ -1,3 +1,10 @@
+# [0.20.0](https://github.com/ginkelte/hifa/compare/v0.19.0...v0.20.0) (2026-12-17)
+
+
+### Features
+
+* filter the board, list and search by parent issue (HIFA-131) ([#53](https://github.com/ginkelte/hifa/issues/53)) ([77ae81c](https://github.com/ginkelte/hifa/commit/77ae81c66164fe2c88f66425f5328c64fa4d9c0a))
+
 # [0.19.0](https://github.com/ginkelte/hifa/compare/v0.18.0...v0.19.0) (2026-11-24)
 
 
