@@ -3,8 +3,8 @@ id: SPEC-070
 title: Web dashboard — Jinja views, htmx fragments, assets and command palette
 component: entry
 status: review
-version: 14
-spec_revision: 46
+version: 15
+spec_revision: 47
 depends_on: [SPEC-000, SPEC-010, SPEC-040, SPEC-060]
 implements:
   - src/hifa/web/**
@@ -13,7 +13,7 @@ implements:
 acceptance: specs/acceptance/001-mvp-v1/16-dashboard.feature
 owner: Ginkelte
 created: 2026-11-08
-updated: 2026-11-24
+updated: 2026-12-17
 ---
 
 # SPEC-070 — Web dashboard
@@ -52,7 +52,7 @@ fallback).
 | Route | Query | Template | Returns |
 |---|---|---|---|
 | `GET /` | — | `team_picker.html` (only in the multi-team case) | `303` to `/{team}/board` with the team from `[cli].default_team` (SPEC-100 §2.3) **when that team exists**; otherwise `303` to the only non-archived team if there is exactly one; with **2+ teams and a default that names none of them** ⇒ `200` `team_picker.html` (§2.3.8, R24); no teams ⇒ `404`. Never a cookie, a session, an alphabetical rule nor "the first one by `created_at`" (explicit context, SPEC-050 R4, D-030) |
-| `GET /{team}/board` | `state`, `assignee`, `label`, `cycle`, `project`, `q` | `board.html` | board by `workflow_state` |
+| `GET /{team}/board` | `state`, `assignee`, `label`, `parent`, `cycle`, `project`, `q` | `board.html` | board by `workflow_state` |
 | `GET /{team}/list` | same + `sort`, `cursor` | `list.html` | dense paginated table (keyset) |
 | `GET /{team}/issue/{identifier}` | — | `issue_detail.html` | full detail + comments + history; a **trashed** issue too — `200` with `Restore` as the only control (§2.1.1 below, D-059) |
 | `GET /search` | `q` (optional), `team` (optional) | `search.html` | workspace-wide results, or the page's empty, no-results and error states (§2.1.8, D-063) |
@@ -709,7 +709,18 @@ template prints them and computes nothing (R2):
 - `refresh_url` — the fragment URL that re-renders the collection the page is showing, with the
   filters of the current request baked in: `/_/issues?view=board&…` on a board page,
   `/_/issues?view=list&…` on a list page. It is `None` on `/search`, on the detail page and on the
-  picker, where there is no collection to reload and therefore no poll.
+  picker, where there is no collection to reload and therefore no poll. The keys it carries are
+  `REFRESH_KEYS = ("q", "state", "assignee", "label", "parent", "cycle", "project", "sort", "limit")`
+  — `parent` included, so the poll reloads the same filtered collection.
+
+**Filter, chip and refresh contract of the two collections.** `board_vm` and `list_vm` carry the same
+`FILTER_KEYS = ("state", "assignee", "label", "parent", "cycle", "project", "q")`, each key present with
+its raw query-string value or `None` (R3), and one removable chip per active filter in `FILTER_KEYS`
+order (`{"kind", "value", "label", "remove_url"}`). A chip's `remove_url` is the same page with **every
+other active filter retained** — on the list the non-manual `sort` travels too — so removing one chip
+never drops another; the `parent` chip is built and removed like any other. `page["refresh_url"]`
+uses the keys of `REFRESH_KEYS` above, so a poll reload preserves `parent` alongside `q`, `state`,
+`assignee`, `label`, `cycle`, `project`, `sort` and `limit`.
 
 Two keys of `teams[]` are **additive and defaulted (D-026)**, and they exist so the sidebar needs
 no logic (R2):
@@ -745,7 +756,15 @@ board_vm = {
             "more_url": None,  # True + url if limit_per_group cut the list
         },
     ],
-    "filters": {"assignee": None, "label": None, "cycle": None, "project": None, "q": None},
+    "filters": {
+        "state": None,
+        "assignee": None,
+        "label": None,
+        "parent": None,
+        "cycle": None,
+        "project": None,
+        "q": None,
+    },
     "chips": [{"kind": "label", "value": "bug", "label": "bug", "remove_url": "/ENG/board?label="}],
     "counts": {"open": 12, "urgent": 2, "total": 18},
     "can_write": True,
@@ -788,7 +807,7 @@ card_vm = {
 list_vm = {
     "team": {"key": "ENG", "name": "Engineering", "icon": "🧪"},
     "rows": [row_vm, ...],
-    "filters": {"state": None, "assignee": None, "label": None, "q": None},
+    "filters": {"state": None, "assignee": None, "label": None, "parent": None, "q": None},
     "chips": [...],
     "sort": "priority",  # "manual"|"created"|"updated"|"priority"|"due" (D-011)
     "sort_links": [
@@ -804,6 +823,18 @@ list_vm = {
     "can_write": True,
 }
 ```
+
+**`parent` is a filter of both collections, and these are its measured boundaries.** `?parent=` on
+`GET /{team}/board`, `GET /{team}/list` and their `/_/issues?view=board|list` fragments resolves an
+identifier or a ULID through `resolve_filters` into `ListFilters.parent_id` (SPEC-030 §2.6) and
+selects **direct children only**: grandchildren are excluded because the predicate compares one
+`parent_id`. (1) `?parent=UNKNOWN` resolves to `None` and is **dropped**, so the page is the
+unfiltered view `200` (the stale-bookmark rule of D-027). (2) A **trashed** parent still resolves
+(`issue_id_by_ref` carries no visibility predicate) and the page shows its **visible** direct
+children; the children themselves keep the listing's visibility axes. (3) A leaf parent resolves
+and matches no child: the page answers `200` with an empty collection. (4) The `parent` value travels
+in `filters["parent"]`, renders a removable chip like every other active filter, and is carried by
+`page["refresh_url"]` through `REFRESH_KEYS`.
 
 ```python
 row_vm = {
@@ -4069,6 +4100,14 @@ Feature: hifa web dashboard
 
 ## 11. Notes
 
+- spec_revision 47 (2026-12-17): **the board and list filter by `parent`, and the route, model, chip
+  and refresh contracts say so (HIFA-131).** `version` 14 → 15: §2.1.1's board/list query lists gain
+  `parent`. §2.3.1 declares `FILTER_KEYS` and `REFRESH_KEYS` (both carrying `parent`), the chip
+  contract — `remove_url` retains every other active filter — and the reload URL; §2.3.2/§2.3.3 add
+  `parent` to the filters models. The measured boundaries are stated in one place: `?parent=UNKNOWN`
+  is dropped to the unfiltered `200` page, a trashed parent resolves to its visible direct children,
+  a leaf parent answers `200` with an empty collection, and grandchildren are excluded (direct
+  children only). §7's scenarios and the `.feature` corpus do not move.
 - spec_revision 46 (2026-11-24): **the related issue's title is a link, and the block's markup is declared.**
   `version` 13 → 14, because §2 gains a declared key of a read model and a class name of a template; the
   `spec_revision` is 45 → 46. **This revision declares markup and not a scenario**: the corpus stays **259**
