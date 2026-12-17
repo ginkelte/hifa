@@ -36,7 +36,7 @@ SORT_LABELS: dict[str, str] = {
     "due": "Due",
 }
 SORT_OPTIONS: tuple[str, ...] = ("manual", "created", "updated", "priority", "due")
-FILTER_KEYS: tuple[str, ...] = ("state", "assignee", "label", "cycle", "project", "q")
+FILTER_KEYS: tuple[str, ...] = ("state", "assignee", "label", "parent", "cycle", "project", "q")
 #: Fallback for a state without a stored colour (`workflow_state.color` is nullable).
 DEFAULT_STATE_COLOR = "#6B6F76"
 #: The fields the edit form and the `PATCH` of an issue accept, in the order they are rendered.

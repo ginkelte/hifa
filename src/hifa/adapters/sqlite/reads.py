@@ -617,6 +617,7 @@ WHERE i.team_id = :team_id
   AND i.trashed = 0
   AND (:state_id    IS NULL OR i.state_id = :state_id)
   AND (:assignee_id IS NULL OR i.assignee_id = :assignee_id)
+  AND (:parent_id   IS NULL OR i.parent_id = :parent_id)
   AND (:project_id  IS NULL OR i.project_id = :project_id)
   AND (:cycle_id    IS NULL OR i.cycle_id = :cycle_id)
   AND (:label_id    IS NULL OR EXISTS (
@@ -789,9 +790,18 @@ def resolve_filters(
     state: str | None = None,
     assignee: str | None = None,
     label: str | None = None,
+    parent: str | None = None,
 ) -> dict[str, str | None]:
-    """Names or ULIDs to ids; an unknown value is dropped (`None`), it does not break the page."""
-    out: dict[str, str | None] = {"state_id": None, "assignee_id": None, "label_id": None}
+    """Names, references or ULIDs to ids; an unknown value is dropped (`None`).
+
+    A value that names nothing does not break the page.
+    """
+    out: dict[str, str | None] = {
+        "state_id": None,
+        "assignee_id": None,
+        "label_id": None,
+        "parent_id": None,
+    }
     if state:
         row = conn.execute(
             "SELECT id FROM workflow_state WHERE team_id = ? AND (name = ? OR id = ?)"
@@ -810,6 +820,8 @@ def resolve_filters(
             "SELECT id FROM label WHERE name = ? OR id = ?", (label, label)
         ).fetchone()
         out["label_id"] = None if row is None else row["id"]
+    if parent:
+        out["parent_id"] = issue_id_by_ref(conn, parent)
     return out
 
 
@@ -824,13 +836,14 @@ def board_view(
     """One pass over the visible issues, grouped by `workflow_state.position`.
 
     `filters` is the same `ListFilters` of the listing: only the fields the
-    board understands (`state_id`, `assignee_id`, `label_ids` first element, `project_id`,
-    `cycle_id`, `q`) are applied. `limit_per_group` caps each column, not the query.
+    board understands (`state_id`, `assignee_id`, `label_ids` first element, `parent_id`,
+    `project_id`, `cycle_id`, `q`) are applied. `limit_per_group` caps each column, not the query.
     """
     filters = filters or ListFilters(team_id=team_id)
     state_id = filters.state_id
     assignee_id = filters.assignee_id
     label_id = filters.label_ids[0] if filters.label_ids else None
+    parent_id = filters.parent_id
     project_id = filters.project_id
     cycle_id = filters.cycle_id
     limit = max(1, min(int(limit_per_group), MAX_LIMIT))
@@ -840,6 +853,7 @@ def board_view(
             "team_id": team_id,
             "state_id": state_id,
             "assignee_id": assignee_id,
+            "parent_id": parent_id,
             "project_id": project_id,
             "cycle_id": cycle_id,
             "label_id": label_id,

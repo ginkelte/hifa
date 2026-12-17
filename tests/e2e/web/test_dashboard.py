@@ -450,6 +450,46 @@ def test_list_filters_by_title(seeded: SimpleNamespace) -> None:
     assert "Fix SSO login" in response.text
 
 
+def test_list_filters_by_parent(seeded: SimpleNamespace) -> None:
+    _run("issue", "create", "Child of SSO", "--parent", "ENG-1")
+    response = seeded.client.get("/ENG/list", params={"parent": "ENG-1"})
+    assert response.status_code == 200
+    assert _row_ids(response.text) == ["ENG-4"]
+    with sqlite3.connect(seeded.db) as conn:
+        parent_id = conn.execute("SELECT id FROM issue WHERE identifier = 'ENG-1'").fetchone()[0]
+    by_ulid = seeded.client.get("/ENG/list", params={"parent": parent_id})
+    assert by_ulid.status_code == 200
+    assert _row_ids(by_ulid.text) == ["ENG-4"]
+
+
+def test_board_filters_by_parent(seeded: SimpleNamespace) -> None:
+    _run("issue", "create", "Child of SSO", "--parent", "ENG-1")
+    response = seeded.client.get("/ENG/board", params={"parent": "ENG-1"})
+    assert response.status_code == 200
+    assert 'id="card-ENG-4"' in response.text
+    assert 'id="card-ENG-1"' not in response.text
+
+
+@pytest.mark.parametrize("view", ["list", "board"])
+def test_parent_filter_renders_a_removable_chip(seeded: SimpleNamespace, view: str) -> None:
+    response = seeded.client.get(f"/ENG/{view}", params={"parent": "ENG-1"})
+    assert response.status_code == 200
+    assert 'name="parent" value="ENG-1"' in response.text
+    assert (
+        re.search(
+            rf'<a class="chip" href="/ENG/{view}[^"]*">ENG-1<span class="chip-x"',
+            response.text,
+        )
+        is not None
+    )
+
+
+def test_an_unknown_parent_filter_is_dropped(seeded: SimpleNamespace) -> None:
+    response = seeded.client.get("/ENG/list", params={"parent": "ENG-999"})
+    assert response.status_code == 200
+    assert _rows(response.text) == 3
+
+
 def test_keyset_pagination_reports_has_more(seeded: SimpleNamespace) -> None:
     page = seeded.client.get("/ENG/list", params={"limit": "2"})
     assert page.status_code == 200

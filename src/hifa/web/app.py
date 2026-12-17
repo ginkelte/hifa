@@ -333,6 +333,7 @@ def _filters(request: Request) -> dict[str, str | None]:
         "state": query.get("state") or None,
         "assignee": query.get("assignee") or None,
         "label": query.get("label") or None,
+        "parent": query.get("parent") or None,
         "cycle": query.get("cycle") or None,
         "project": query.get("project") or None,
         "q": query.get("q") or None,
@@ -341,7 +342,7 @@ def _filters(request: Request) -> dict[str, str | None]:
 
 #: Query-string keys the poll re-sends: the fragment it loads is the one the filter bar loads,
 #: so the filters of the page travel with it.
-REFRESH_KEYS = ("q", "state", "assignee", "label", "cycle", "project", "sort", "limit")
+REFRESH_KEYS = ("q", "state", "assignee", "label", "parent", "cycle", "project", "sort", "limit")
 
 
 def _refresh_url(request: Request, *, view: str, team: str) -> str:
@@ -384,6 +385,7 @@ def _list_filters(
         state=raw["state"],
         assignee=raw["assignee"],
         label=raw["label"],
+        parent=raw["parent"],
     )
     label_id = ids["label_id"]
     return ListFilters(
@@ -391,6 +393,7 @@ def _list_filters(
         state_id=ids["state_id"],
         assignee_id=ids["assignee_id"],
         label_ids=(label_id,) if label_id else (),
+        parent_id=ids["parent_id"],
         project_id=raw["project"],
         cycle_id=raw["cycle"],
         order=request.query_params.get("sort") or "manual",
