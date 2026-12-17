@@ -1260,11 +1260,11 @@ def _search_filter_clauses(filters: Any, params: dict[str, Any]) -> list[str]:
     parent = getattr(filters, "parent", None)
     if parent:
         params["parent"] = parent
-        clause = (
+        # R8: parent is not negatable; the predicate is always positive, so root issues survive.
+        clauses.append(
             "i.parent_id IN (SELECT p.id FROM issue p"
             " WHERE p.identifier = upper(:parent) OR p.id = :parent)"
         )
-        clauses.append(_not(clause) if "parent" in negate else clause)
 
     priority = getattr(filters, "priority", None)
     if priority is not None and priority != "":

@@ -69,8 +69,9 @@ RELATIVE_DUE: frozenset[str] = frozenset({"overdue", "today", "week"})
 
 _QUOTES = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"})
 _PUNCTUATION = str.maketrans({character: None for character in "()^~{}:"})
+_FILTER_FIELD_ALTERNATION = "|".join(FILTER_FIELDS)
 _FILTER_TOKEN = re.compile(
-    r"(?<!\S)(?P<neg>-)?(?P<field>team|state|assignee|label|parent|priority|due|is):"
+    rf"(?<!\S)(?P<neg>-)?(?P<field>{_FILTER_FIELD_ALTERNATION}):"
     r'(?:"(?P<quoted>[^"]*)"|(?P<bare>[^\s"]+))'
 )
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -402,6 +403,8 @@ def parse_query(raw: str) -> ParsedQuery:
         quoted = match.group("quoted")
         value = quoted if quoted is not None else (match.group("bare") or "")
         negated = bool(match.group("neg"))
+        if negated and field == "parent":
+            continue  # R8: parent is not negatable; the token folds into the free text (R6, R7)
         pieces.append(raw[position : match.start()])
         position = match.end()
         found[field] = _validate(field, value, negated=negated)
