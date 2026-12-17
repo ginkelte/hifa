@@ -3,8 +3,8 @@ id: SPEC-040
 title: Application services
 component: application
 status: review
-version: 14
-spec_revision: 42
+version: 15
+spec_revision: 43
 depends_on: [SPEC-020, SPEC-030]
 implements:
   - src/hifa/app/**
@@ -12,7 +12,7 @@ implements:
 acceptance: specs/acceptance/040-application-services.feature
 owner: Ginkelte
 created: 2026-11-08
-updated: 2026-11-21
+updated: 2026-12-17
 ---
 
 # SPEC-040 — Application services
@@ -846,11 +846,14 @@ def resolve_filters(
     state: str | None = None,
     assignee: str | None = None,
     label: str | None = None,
+    parent: str | None = None,
 ) -> dict[str, str | None]: ...
 
 
-# returns {"state_id", "assignee_id", "label_id"}: name/key/ULID -> id. An unknown value resolves
-# to None (filter dropped); it does NOT raise, so a stale bookmark renders an unfiltered view (D-027).
+# returns {"state_id", "assignee_id", "label_id", "parent_id"}: name/key/ULID -> id. `parent`
+# resolves a current identifier (case-insensitive) or a ULID and returns its id; an unknown value
+# resolves to None (filter dropped); it does NOT raise, so a stale bookmark renders an unfiltered
+# view (D-027).
 # raises: NotFound(team).
 
 
@@ -3086,6 +3089,10 @@ contract it must meet.
 
 ## Notes
 
+- spec_revision 43 (2026-12-17): **`boards.resolve_filters` gains `parent` and returns `parent_id`
+  (HIFA-131).** `version` 14 → 15: the application wrapper mirrors SPEC-030 §2.6's adapter signature
+  — the four filter values resolve to `state_id`/`assignee_id`/`label_id`/`parent_id`, and an
+  unknown value still becomes `None` (D-027) rather than a refusal.
 - spec_revision 42 (2026-11-21): **the four forms are delegated and not restated, the edge's context
   resolution is named, and one public test of the number form moves here (HIFA-83, D-078).** `version`
   13 → 14: §2.2 gains `is_number_ref`, a public function of the layer, so the version moves.

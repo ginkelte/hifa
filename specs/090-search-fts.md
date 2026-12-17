@@ -3,8 +3,8 @@ id: SPEC-090
 title: FTS5 full-text search
 component: application
 status: review
-version: 4
-spec_revision: 12
+version: 5
+spec_revision: 13
 depends_on: [SPEC-000, SPEC-010, SPEC-040]
 implements:
   - src/hifa/app/search.py
@@ -14,7 +14,7 @@ implements:
 acceptance: specs/acceptance/001-mvp-v1/10-search.feature
 owner: Ginkelte
 created: 2026-11-08
-updated: 2026-11-20
+updated: 2026-12-17
 ---
 
 # SPEC-090 — FTS5 full-text search
@@ -67,6 +67,7 @@ FILTER_FIELDS: tuple[str, ...] = (
     "state",
     "assignee",
     "label",
+    "parent",
     "priority",
     "due",
     "is",
@@ -91,6 +92,7 @@ class SearchFilters:
     state: str | None = None  # workflow_state.name (or type if no name matches)
     assignee: str | None = None  # email | display_name | "me" | "none"
     label: str | None = None  # label.name
+    parent: str | None = None  # issue identifier or ULID
     priority: str | None = None  # "none"|"urgent"|"high"|"medium"|"low"|"0".."4"
     due: str | None = None  # none|overdue|today|week|YYYY-MM-DD|>YYYY-MM-DD|<YYYY-MM-DD
     is_: str | None = None  # open|closed|archived|trashed|all
@@ -325,7 +327,7 @@ Port rules:
 
 | Command | Flags | Output (`--json`) | Exit codes |
 |---|---|---|---|
-| `hifa search <query>` | `--team`, `--state`, `--assignee`, `--label`, `--priority`, `--due`, `--is`, `--limit` (1-200), `--offset`, `--all`, `--count`, `--sort {relevance,updated,created,priority,due}`, `--json` | `{"hits": [...], "total": null, "has_more": true, "backend": "fts", "took_ms": 4.2}` | 0, 2, 6 |
+| `hifa search <query>` | `--team`, `--state`, `--assignee`, `--label`, `--parent`, `--priority`, `--due`, `--is`, `--limit` (1-200), `--offset`, `--all`, `--count`, `--sort {relevance,updated,created,priority,due}`, `--json` | `{"hits": [...], "total": null, "has_more": true, "backend": "fts", "took_ms": 4.2}` | 0, 2, 6 |
 
 - The flags override the filters embedded in the text (`--state Done` wins over `state:Todo`).
 - `--all` is equivalent to `is:all` (includes archived and trashed).
@@ -342,7 +344,7 @@ Port rules:
   MATCH` — formatted by `cli/output.py` (SPEC-000 A6). `MATCH` renders the snippet with `MARK_START` and
   `MARK_END` removed (reverse video when ANSI is on, §2.4 of SPEC-050), and is the empty cell `–` when
   the query carried no text (`backend="none"`). The six fields are the ones the page of §2.6 renders.
-- The command composes the `SearchQuery` of §2.3 — `parse_query(raw)` plus its twelve flags — and calls
+- The command composes the `SearchQuery` of §2.3 — `parse_query(raw)` plus its thirteen flags — and calls
   the use case `search_issues(db, query, now=clock.now())` (SPEC-040 §2.2, §2.3 of this document); it
   holds no query of its own and builds no envelope (D-016, D-064).
 - **The walk of a filters-only search, which is where the two readings of §2.4 diverge.** `hifa search
@@ -509,6 +511,14 @@ Nothing is ever written to any of these tables from this component.
   - `label:X` → `EXISTS (SELECT 1 FROM issue_label il JOIN label l ON l.id = il.label_id
     WHERE il.issue_id = i.id AND lower(l.name) = lower(:label))`. It matches team and
     workspace labels alike.
+  - `parent:X` → `i.parent_id IN (SELECT p.id FROM issue p WHERE p.identifier = upper(:parent)
+    OR p.id = :parent)`. `X` is a current identifier (compared case-insensitively) or a ULID,
+    and it selects **direct children only**: the predicate compares one `parent_id` and does
+    not recurse, so grandchildren are excluded. Like `team:KEY`, the filter has no existence
+    check: an unknown parent matches no row and answers 0 hits with exit 0. That boundary
+    differs from `issue list --parent` (SPEC-050 §2.5.3.1), where an unknown reference is
+    `not_found` (exit 3, `field: "parent"`). `parent` is not negatable: `-parent:X` is not a
+    filter and folds back into the free text (R6, R8).
   - `priority:X` → `i.priority = :priority`, with `PRIORITY_NAMES` or the digit `0`..`4`.
   - `due:X` → see R13.
   - `is:X` → `open` (`s.type NOT IN ('completed','canceled')`), `closed` (the opposite), `archived`
@@ -516,7 +526,8 @@ Nothing is ever written to any of these tables from this component.
     `all` (no visibility filter).
 - **R8 — Negation (REQ-F090-08).** `-field:value` adds `NOT EXISTS (…)` or `<>` depending on the field;
   the negatable fields are `team`, `state`, `assignee`, `label`, `priority`. `-due:` and `-is:` ⇒
-  `invalid_filter` (negation of date ranges is not defined in v1).
+  `invalid_filter` (negation of date ranges is not defined in v1). `parent` is not in the negatable
+  set: `-parent:X` is not a filter and folds back into the free text (R6, R7).
 - **R9 — Ranking (REQ-F090-09).** The default order is by band, then by text score:
 
   | Band | Condition | Effective weight |
@@ -755,7 +766,7 @@ an optimisation an implementation may skip (D-073).
 ```sql
 -- Parameters (all bound, none interpolated):
 --   :match, :match_title, :ident_exact, :ident_like, :today, :limit_plus_one, :offset
---   plus the ones of each filter present: :team_key, :state, :assignee, :label, :priority, :due_date
+--   plus the ones of each filter present: :team_key, :state, :assignee, :label, :parent, :priority, :due_date
 WITH fts AS MATERIALIZED (
   SELECT rowid AS rid,
          bm25(issue_fts, 10.0, 1.0, 0.0)                                AS bm,
@@ -850,8 +861,10 @@ Normative notes:
   (`COUNT(DISTINCT i.rowid)`); `COUNT(*) OVER ()` is **not** used because it forces materializing the whole
   result.
 - The filter fragments are constant by construction: `p.team` is
-  `"i.team_id IN (SELECT id FROM team WHERE key = ?)"` and the value goes separately (R20). An `IN` with N
-  values generates `IN (?,?,?)` with `N` parameters.
+  `"i.team_id IN (SELECT id FROM team WHERE key = ?)"` and the value goes separately (R20); `p.parent`
+  is `"i.parent_id IN (SELECT p.id FROM issue p WHERE p.identifier = upper(:parent) OR p.id = :parent)"`
+  with its two bindings of the one value. An `IN` with N values generates `IN (?,?,?)` with `N`
+  parameters.
 
 ### 5.3 `like` path (fallback)
 
@@ -1264,6 +1277,18 @@ its 320 px layout and its keyboard path in SPEC-070 §2.1.8; nothing of that is 
 
 ## 12. Notes
 
+- spec_revision 13 (2026-12-17): **`parent` is a declared filter key, and its boundaries are written
+  down (HIFA-131).** `version` 4 → 5: §2.1's `FILTER_FIELDS` gains `parent`, §2.2's `SearchFilters`
+  gains `parent`, and §2.5's flag table gains `--parent`. (1) **Resolution and scope.** `parent:X`
+  resolves a current identifier (case-insensitive) or a ULID against `issue`, compares one
+  `parent_id` and selects **direct children only** — grandchildren are excluded. R7 and §5.2 now
+  publish the predicate and the `:parent` binding. (2) **Unknown references do not raise.** The
+  search filter has no existence check, as for `team:KEY`: an unknown parent answers 0 hits at exit
+  0, unlike `issue list --parent` (SPEC-050 §2.5.3.1, exit 3 `not_found` with `field: "parent"`).
+  (3) **`parent` is not negatable.** R8's negatable set stays `team`, `state`, `assignee`, `label`,
+  `priority`; `-parent:X` is not a filter and folds back into the free text (R6, R7). The adapter's
+  parent predicate is therefore unconditionally positive, which also keeps root issues in a query
+  that happens to mention `-parent:` as text. §7's scenarios and the `.feature` corpus do not move.
 - spec_revision 12 (2026-11-20): **round three: R17's `SCAN issue` half is not a property a `state`-only
   query has, and two numbers in revisions 10-11 were not what the record produced (HIFA-7, third review of
   D-073).** `version` stays 4 — no signature, no dataclass, no flag, no envelope. §5.2's query block, §7's

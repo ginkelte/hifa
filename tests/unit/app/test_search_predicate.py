@@ -12,8 +12,10 @@ import pytest
 from hifa.adapters.sqlite.connection import open_db
 from hifa.adapters.sqlite.migrate import apply_migrations
 from hifa.app.search import (
+    FILTER_FIELDS,
     MAX_TERM_LEN,
     SearchError,
+    SearchFilters,
     TextPredicate,
     build_match_expression,
     build_text_predicate,
@@ -21,6 +23,7 @@ from hifa.app.search import (
     escape_like,
     identifier_candidate,
     normalize,
+    normalize_filters,
     parse_query,
     sanitize_terms,
 )
@@ -185,6 +188,51 @@ def test_parse_query_reads_a_negated_filter_into_negate() -> None:
     assert parsed.filters.state == "Done"
     assert parsed.filters.label == "bug"
     assert parsed.filters.negate == ("state", "label")
+
+
+def test_parse_query_reads_an_embedded_parent_filter() -> None:
+    parsed = parse_query("deploy parent:ENG-1")
+
+    assert parsed.text == "deploy"
+    assert parsed.filters.parent == "ENG-1"
+    assert parsed.terms == ("deploy",)
+
+
+def test_the_filter_grammar_covers_every_filter_field() -> None:
+    samples = {
+        "team": "team:ENG",
+        "state": "state:Done",
+        "assignee": "assignee:me",
+        "label": "label:bug",
+        "parent": "parent:ENG-1",
+        "priority": "priority:urgent",
+        "due": "due:today",
+        "is": "is:open",
+    }
+
+    assert set(FILTER_FIELDS) == set(samples)
+    for field in FILTER_FIELDS:
+        parsed = parse_query(samples[field])
+        value = getattr(parsed.filters, "is_" if field == "is" else field)
+        assert value is not None, field
+        assert parsed.text == "", field
+
+
+def test_a_padded_parent_value_is_stripped_by_the_filter_grammar() -> None:
+    parsed = parse_query('parent:" ENG-1 "')
+
+    assert parsed.filters.parent == "ENG-1"
+    assert parsed.text == ""
+    assert normalize_filters(SearchFilters(parent=" ENG-1 ")).parent == "ENG-1"
+
+
+def test_a_negated_parent_is_not_a_filter_and_folds_into_the_text() -> None:
+    parsed = parse_query("-parent:ENG-1 deploy")
+
+    assert parsed.filters.parent is None
+    assert parsed.filters.negate == ()
+    assert parsed.text == "-parent:ENG-1 deploy"
+    assert parsed.terms == ("-parentENG-1", "deploy")
 
 
 def test_parse_query_folds_an_unknown_field_back_into_the_text() -> None:

@@ -239,13 +239,16 @@ def test_poller_trigger_carries_the_constant_and_no_filter(served: SimpleNamespa
 
 
 def test_refresh_url_keeps_the_filters_of_the_request(served: SimpleNamespace) -> None:
-    response = served.client.get("/ENG/list", params={"q": "avatar", "state": "Todo"})
+    response = served.client.get(
+        "/ENG/list", params={"q": "avatar", "state": "Todo", "parent": "ENG-1"}
+    )
     refresh = BODY_REFRESH.search(response.text)
     assert refresh is not None
     url = refresh.group(1)
     assert url.startswith("/_/issues?view=list")
     assert "q=avatar" in url
     assert "state=Todo" in url
+    assert "parent=ENG-1" in url
 
 
 def test_pages_without_a_collection_carry_no_poller(served: SimpleNamespace) -> None:

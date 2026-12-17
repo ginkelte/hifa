@@ -3,8 +3,8 @@ id: SPEC-030
 title: SQLite adapter
 component: persistence
 status: review
-version: 11
-spec_revision: 26
+version: 12
+spec_revision: 27
 depends_on: [SPEC-010, SPEC-020]
 implements:
   - src/hifa/adapters/sqlite/**
@@ -16,7 +16,7 @@ implements:
 acceptance: specs/acceptance/030-sqlite-adapter.feature
 owner: Ginkelte
 created: 2026-11-08
-updated: 2026-11-24
+updated: 2026-12-17
 ---
 
 # SPEC-030 — SQLite adapter
@@ -827,6 +827,7 @@ JOIN workflow_state s ON s.id = i.state_id
 LEFT JOIN member m    ON m.id = i.assignee_id
 WHERE i.team_id = ?
   AND i.archived_at IS NULL AND i.trashed = 0
+  AND (:parent_id IS NULL OR i.parent_id = :parent_id)  -- direct children only, no recursion
 ORDER BY s.position, i.board_order, i.id;
 ```
 
@@ -1438,8 +1439,8 @@ def board_view(
     limit_per_group: int = 50,
 ) -> Board:
     """One query per group (SQL-5). `filters` carries the same filters as the listing
-    (`state_id`, `assignee_id`, `q`, ...) minus `order`/`cursor`/`offset`, which the board
-    does not use: the column order is `board_order`, not the listing's sort key (D-011, D-027)."""
+    (`state_id`, `assignee_id`, `parent_id`, `q`, ...) minus `order`/`cursor`/`offset`, which the
+    board does not use: the column order is `board_order`, not the listing's sort key (D-011, D-027)."""
 
 
 def list_view(conn: sqlite3.Connection, filters: ListFilters) -> IssuePage:
@@ -1555,10 +1556,16 @@ def resolve_filters(
     state: str | None = None,
     assignee: str | None = None,
     label: str | None = None,
+    parent: str | None = None,
 ) -> dict[str, str | None]:
-    """`state`/`assignee`/`label` given as name, key or ULID to `{"state_id", "assignee_id",
-    "label_id"}`. A value that matches nothing is resolved to None (filter dropped), never an
-    error: a stale bookmark must render an unfiltered view, not a 422 (D-027)."""
+    """`state`/`assignee`/`label`/`parent` given as name, key, reference or ULID to
+    `{"state_id", "assignee_id", "label_id", "parent_id"}`. A value that matches nothing is
+    resolved to None (filter dropped), never an error: a stale bookmark must render an unfiltered
+    view, not a 422 (D-027).
+
+    `parent` resolves through `issue_id_by_ref` — a current identifier (case-insensitive) or a
+    ULID, with no visibility predicate — so a trashed parent still resolves to its id; the
+    listing then selects its visible direct children (`ListFilters.parent_id`, §2.6)."""
 
 
 def agenda(
@@ -2314,6 +2321,12 @@ Feature: SQLite adapter
 
 ## Notes
 
+- spec_revision 27 (2026-12-17): **`reads.resolve_filters` resolves `parent` and SQL-6 applies
+  `parent_id` (HIFA-131).** `version` 11 → 12: `resolve_filters` gains the `parent` keyword
+  (identifier or ULID through `issue_id_by_ref`, no visibility predicate) and returns the fourth key
+  `parent_id`; an unknown value still resolves to `None` (D-027). SQL-6's `board_view` gains the
+  `(:parent_id IS NULL OR i.parent_id = :parent_id)` predicate, matching `ListFilters.parent_id`
+  (§2.6, direct children only). No migration or schema object moves.
 - spec_revision 26 (2026-11-24): **`reads` gains `issue_ref_links`, the batched reference lookup
   (HIFA-112, D-081).** `version` 10 → 11: a function joins §2's closed export list, which is §2's
   ground, and no DDL moves. `issue_ref_links(conn, refs)` answers `{folded candidate: (team.key,

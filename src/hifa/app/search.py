@@ -39,6 +39,7 @@ FILTER_FIELDS: tuple[str, ...] = (
     "state",
     "assignee",
     "label",
+    "parent",
     "priority",
     "due",
     "is",
@@ -68,8 +69,9 @@ RELATIVE_DUE: frozenset[str] = frozenset({"overdue", "today", "week"})
 
 _QUOTES = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"})
 _PUNCTUATION = str.maketrans({character: None for character in "()^~{}:"})
+_FILTER_FIELD_ALTERNATION = "|".join(FILTER_FIELDS)
 _FILTER_TOKEN = re.compile(
-    r"(?<!\S)(?P<neg>-)?(?P<field>team|state|assignee|label|priority|due|is):"
+    rf"(?<!\S)(?P<neg>-)?(?P<field>{_FILTER_FIELD_ALTERNATION}):"
     r'(?:"(?P<quoted>[^"]*)"|(?P<bare>[^\s"]+))'
 )
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -87,6 +89,7 @@ class SearchFilters:
     state: str | None = None  # workflow_state.name (or type if no name matches)
     assignee: str | None = None  # email | display_name | "me" | "none"
     label: str | None = None  # label.name
+    parent: str | None = None  # issue identifier or ULID
     priority: str | None = None  # "none"|"urgent"|"high"|"medium"|"low"|"0".."4"
     due: str | None = None  # none|overdue|today|week|YYYY-MM-DD|>YYYY-MM-DD|<YYYY-MM-DD
     is_: str | None = None  # open|closed|archived|trashed|all
@@ -101,6 +104,7 @@ class SearchFilters:
                 self.state,
                 self.assignee,
                 self.label,
+                self.parent,
                 self.priority,
                 self.due,
                 self.is_,
@@ -399,6 +403,8 @@ def parse_query(raw: str) -> ParsedQuery:
         quoted = match.group("quoted")
         value = quoted if quoted is not None else (match.group("bare") or "")
         negated = bool(match.group("neg"))
+        if negated and field == "parent":
+            continue  # R8: parent is not negatable; the token folds into the free text (R6, R7)
         pieces.append(raw[position : match.start()])
         position = match.end()
         found[field] = _validate(field, value, negated=negated)
@@ -414,6 +420,7 @@ def parse_query(raw: str) -> ParsedQuery:
         state=found.get("state"),
         assignee=found.get("assignee"),
         label=found.get("label"),
+        parent=found.get("parent"),
         priority=found.get("priority"),
         due=found.get("due"),
         is_=found.get("is"),

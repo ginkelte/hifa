@@ -129,14 +129,20 @@ def resolve_filters(
     state: str | None = None,
     assignee: str | None = None,
     label: str | None = None,
+    parent: str | None = None,
 ) -> dict[str, str | None]:
-    """Filter values (name or ULID) to ids; an unknown value is dropped, not an error."""
+    """Filter values (name, identifier or ULID) to ids; an unknown value is dropped.
+
+    A value that names nothing is not an error.
+    """
     conn = db.ro_connection()
     try:
         resolved = reads.team_by_ref(conn, team)
         if resolved is None:
             raise NotFound(resource="team", key=team)
-        return reads.resolve_filters(conn, resolved.id, state=state, assignee=assignee, label=label)
+        return reads.resolve_filters(
+            conn, resolved.id, state=state, assignee=assignee, label=label, parent=parent
+        )
     finally:
         conn.close()
 
