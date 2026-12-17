@@ -187,6 +187,14 @@ def test_parse_query_reads_a_negated_filter_into_negate() -> None:
     assert parsed.filters.negate == ("state", "label")
 
 
+def test_parse_query_reads_an_embedded_parent_filter() -> None:
+    parsed = parse_query("deploy parent:ENG-1")
+
+    assert parsed.text == "deploy"
+    assert parsed.filters.parent == "ENG-1"
+    assert parsed.terms == ("deploy",)
+
+
 def test_parse_query_folds_an_unknown_field_back_into_the_text() -> None:
     parsed = parse_query("foo:bar deploy")
 

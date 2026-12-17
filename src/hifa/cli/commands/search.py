@@ -59,6 +59,9 @@ def search_command(
         None, "--assignee", help="Member, email, me or none (assignee:X)."
     ),
     label: str | None = typer.Option(None, "--label", help="Label name (label:X)."),
+    parent: str | None = typer.Option(
+        None, "--parent", help="Parent issue identifier or ULID (parent:X)."
+    ),
     priority: str | None = typer.Option(
         None, "--priority", help="none, urgent, high, medium, low or 0..4."
     ),
@@ -101,6 +104,7 @@ def search_command(
             state=state,
             assignee=assignee,
             label=label,
+            parent=parent,
             priority=priority,
             due=due,
             is_scope=is_scope,
@@ -130,6 +134,7 @@ def _run_search(
     state: str | None,
     assignee: str | None,
     label: str | None,
+    parent: str | None,
     priority: str | None,
     due: str | None,
     is_scope: str | None,
@@ -153,6 +158,7 @@ def _run_search(
             "state": state,
             "assignee": assignee,
             "label": label,
+            "parent": parent,
             "priority": priority,
             "due": due,
             "is_": is_scope,

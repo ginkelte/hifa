@@ -39,6 +39,7 @@ FILTER_FIELDS: tuple[str, ...] = (
     "state",
     "assignee",
     "label",
+    "parent",
     "priority",
     "due",
     "is",
@@ -69,7 +70,7 @@ RELATIVE_DUE: frozenset[str] = frozenset({"overdue", "today", "week"})
 _QUOTES = str.maketrans({"“": '"', "”": '"', "‘": "'", "’": "'"})
 _PUNCTUATION = str.maketrans({character: None for character in "()^~{}:"})
 _FILTER_TOKEN = re.compile(
-    r"(?<!\S)(?P<neg>-)?(?P<field>team|state|assignee|label|priority|due|is):"
+    r"(?<!\S)(?P<neg>-)?(?P<field>team|state|assignee|label|parent|priority|due|is):"
     r'(?:"(?P<quoted>[^"]*)"|(?P<bare>[^\s"]+))'
 )
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -87,6 +88,7 @@ class SearchFilters:
     state: str | None = None  # workflow_state.name (or type if no name matches)
     assignee: str | None = None  # email | display_name | "me" | "none"
     label: str | None = None  # label.name
+    parent: str | None = None  # issue identifier or ULID
     priority: str | None = None  # "none"|"urgent"|"high"|"medium"|"low"|"0".."4"
     due: str | None = None  # none|overdue|today|week|YYYY-MM-DD|>YYYY-MM-DD|<YYYY-MM-DD
     is_: str | None = None  # open|closed|archived|trashed|all
@@ -101,6 +103,7 @@ class SearchFilters:
                 self.state,
                 self.assignee,
                 self.label,
+                self.parent,
                 self.priority,
                 self.due,
                 self.is_,
@@ -414,6 +417,7 @@ def parse_query(raw: str) -> ParsedQuery:
         state=found.get("state"),
         assignee=found.get("assignee"),
         label=found.get("label"),
+        parent=found.get("parent"),
         priority=found.get("priority"),
         due=found.get("due"),
         is_=found.get("is"),
